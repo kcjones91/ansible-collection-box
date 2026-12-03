@@ -80,3 +80,12 @@ def test_developer_token_wins_when_both_are_set():
         FakeModule(developer_token="abc", client_id="id", client_secret="secret"),
     )
     assert isinstance(client.auth, box_sdk_gen.BoxDeveloperTokenAuth)
+
+
+def test_sdk_error_shows_only_the_message():
+    err = box_sdk_gen.BoxSDKError(message="Developer token has expired. Please provide a new one.")
+    with pytest.raises(FailJson) as raised:
+        box_client.fail_from_box_error(FakeModule(), err, "reading folder")
+    assert str(raised.value) == (
+        "Box SDK error while reading folder: Developer token has expired. Please provide a new one."
+    )

@@ -17,3 +17,6 @@ collections/
 tests/output/
 
 README.md
+
+# Local Box credentials for integration tests (git-ignored, never format)
+tests/integration/integration_config.yml

@@ -136,7 +136,10 @@ def fail_from_box_error(module, err, action):
     (network, auth setup) only have a message.
     """
     if not isinstance(err, BoxAPIError):
-        module.fail_json(msg="Box SDK error while %s: %s" % (action, err))
+        # str() of an SDK error adds a timestamp and an often-empty "Underlying error" line;
+        # the message attribute holds the part a user can act on.
+        detail = getattr(err, "message", None) or str(err)
+        module.fail_json(msg="Box SDK error while %s: %s" % (action, detail.strip()))
     status = None
     code = None
     response = getattr(err, "response_info", None)
