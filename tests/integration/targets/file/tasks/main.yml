@@ -1,0 +1,183 @@
+---
+- name: Test kcjones91.box.file
+  module_defaults:
+    group/kcjones91.box.box:
+      developer_token: "{{ box_developer_token | default(omit) }}"
+      client_id: "{{ box_client_id | default(omit) }}"
+      client_secret: "{{ box_client_secret | default(omit) }}"
+      enterprise_id: "{{ box_enterprise_id | default(omit) }}"
+  block:
+    - name: Pick a unique folder name for this run
+      ansible.builtin.set_fact:
+        test_folder: "ansible-test-file-{{ 999999999 | random }}"
+
+    - name: Create a local scratch directory
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: box
+      register: scratch
+
+    - name: Write version 1 of the local file
+      ansible.builtin.copy:
+        content: "version 1\n"
+        dest: "{{ scratch.path }}/report.txt"
+        mode: "0644"
+
+    - name: Create the Box folder that holds the test files
+      kcjones91.box.folder:
+        name: "{{ test_folder }}"
+      register: folder
+
+    # ---- upload ---------------------------------------------------------
+    - name: Upload (check mode)
+      kcjones91.box.file:
+        src: "{{ scratch.path }}/report.txt"
+        parent_id: "{{ folder.folder.id }}"
+      check_mode: true
+      register: upload_check
+
+    - name: List the folder after check mode
+      kcjones91.box.folder_info:
+        folder_id: "{{ folder.folder.id }}"
+      register: after_check
+
+    - name: Upload
+      kcjones91.box.file:
+        src: "{{ scratch.path }}/report.txt"
+        parent_id: "{{ folder.folder.id }}"
+      register: uploaded
+
+    - name: Upload the same content again
+      kcjones91.box.file:
+        src: "{{ scratch.path }}/report.txt"
+        parent_id: "{{ folder.folder.id }}"
+      register: uploaded_again
+
+    - name: Assert upload is idempotent and check mode uploads nothing
+      ansible.builtin.assert:
+        that:
+          - upload_check is changed
+          - upload_check.action == "uploaded"
+          - after_check.contents | length == 0
+          - uploaded is changed
+          - uploaded.action == "uploaded"
+          - uploaded.file.name == "report.txt"
+          - uploaded.file.parent_id == folder.folder.id
+          - uploaded.file.sha1 == upload_check.file.sha1
+          - uploaded_again is not changed
+          - uploaded_again.action == "none"
+          - uploaded_again.file.id == uploaded.file.id
+
+    # ---- name override --------------------------------------------------
+    - name: Upload under a different name
+      kcjones91.box.file:
+        src: "{{ scratch.path }}/report.txt"
+        name: renamed.txt
+        parent_id: "{{ folder.folder.id }}"
+      register: renamed
+
+    - name: Assert the name override created a separate file
+      ansible.builtin.assert:
+        that:
+          - renamed is changed
+          - renamed.file.name == "renamed.txt"
+          - renamed.file.id != uploaded.file.id
+
+    # ---- new version ----------------------------------------------------
+    - name: Write version 2 of the local file
+      ansible.builtin.copy:
+        content: "version 2\n"
+        dest: "{{ scratch.path }}/report.txt"
+        mode: "0644"
+
+    - name: Upload the change (check mode)
+      kcjones91.box.file:
+        src: "{{ scratch.path }}/report.txt"
+        parent_id: "{{ folder.folder.id }}"
+      check_mode: true
+      register: version_check
+
+    - name: Upload the change
+      kcjones91.box.file:
+        src: "{{ scratch.path }}/report.txt"
+        parent_id: "{{ folder.folder.id }}"
+      register: versioned
+
+    - name: Assert changed content becomes a new version of the same file
+      ansible.builtin.assert:
+        that:
+          - version_check is changed
+          - version_check.action == "new_version"
+          - version_check.file.version_id == uploaded.file.version_id
+          - versioned is changed
+          - versioned.action == "new_version"
+          - versioned.file.id == uploaded.file.id
+          - versioned.file.version_id != uploaded.file.version_id
+          - versioned.file.sha1 != uploaded.file.sha1
+
+    # ---- errors ---------------------------------------------------------
+    - name: Upload a file that does not exist
+      kcjones91.box.file:
+        src: "{{ scratch.path }}/missing.txt"
+        parent_id: "{{ folder.folder.id }}"
+      register: missing_src
+      ignore_errors: true
+
+    - name: Assert a missing src fails with a clear message
+      ansible.builtin.assert:
+        that:
+          - missing_src is failed
+          - "'does not exist' in missing_src.msg"
+
+    # ---- delete ---------------------------------------------------------
+    - name: Delete the file (check mode)
+      kcjones91.box.file:
+        name: report.txt
+        parent_id: "{{ folder.folder.id }}"
+        state: absent
+      check_mode: true
+      register: delete_check
+
+    - name: Delete the file
+      kcjones91.box.file:
+        name: report.txt
+        parent_id: "{{ folder.folder.id }}"
+        state: absent
+      register: deleted
+
+    - name: Delete the file again
+      kcjones91.box.file:
+        name: report.txt
+        parent_id: "{{ folder.folder.id }}"
+        state: absent
+      register: deleted_again
+
+    - name: List the folder after deleting
+      kcjones91.box.folder_info:
+        folder_id: "{{ folder.folder.id }}"
+      register: after_delete
+
+    - name: Assert delete is idempotent and leaves other files alone
+      ansible.builtin.assert:
+        that:
+          - delete_check is changed
+          - deleted is changed
+          - deleted.action == "deleted"
+          - deleted_again is not changed
+          - after_delete.contents | map(attribute="name") | list == ["renamed.txt"]
+
+  always:
+    - name: Clean up the Box folder
+      kcjones91.box.folder:
+        name: "{{ test_folder }}"
+        state: absent
+        recursive: true
+      when: test_folder is defined
+      register: cleanup
+      ignore_errors: true # best effort: never mask the real test failure
+
+    - name: Clean up the local scratch directory
+      ansible.builtin.file:
+        path: "{{ scratch.path }}"
+        state: absent
+      when: scratch.path is defined

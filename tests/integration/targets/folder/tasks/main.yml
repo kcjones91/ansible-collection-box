@@ -1,0 +1,168 @@
+---
+- name: Test kcjones91.box.folder
+  module_defaults:
+    group/kcjones91.box.box:
+      developer_token: "{{ box_developer_token | default(omit) }}"
+      client_id: "{{ box_client_id | default(omit) }}"
+      client_secret: "{{ box_client_secret | default(omit) }}"
+      enterprise_id: "{{ box_enterprise_id | default(omit) }}"
+  block:
+    - name: Pick a unique folder name for this run
+      ansible.builtin.set_fact:
+        test_folder: "ansible-test-folder-{{ 999999999 | random }}"
+
+    # ---- create ---------------------------------------------------------
+    - name: Create folder (check mode)
+      kcjones91.box.folder:
+        name: "{{ test_folder }}"
+      check_mode: true
+      register: create_check
+
+    - name: Look for the folder after check mode
+      kcjones91.box.folder_info:
+        name: "{{ test_folder }}"
+        list_items: false
+      register: after_check
+
+    - name: Assert check mode reported a change but created nothing
+      ansible.builtin.assert:
+        that:
+          - create_check is changed
+          - not after_check.exists
+
+    - name: Create folder
+      kcjones91.box.folder:
+        name: "{{ test_folder }}"
+      register: created
+
+    - name: Create folder again
+      kcjones91.box.folder:
+        name: "{{ test_folder }}"
+      register: created_again
+
+    - name: Create folder with different case
+      kcjones91.box.folder:
+        name: "{{ test_folder | upper }}"
+      register: created_upper
+
+    - name: Assert create is idempotent and case-insensitive
+      ansible.builtin.assert:
+        that:
+          - created is changed
+          - created.folder.id | length > 0
+          - created.folder.parent_id == "0"
+          - created_again is not changed
+          - created_again.folder.id == created.folder.id
+          - created_upper is not changed
+          - created_upper.folder.id == created.folder.id
+
+    # ---- description ----------------------------------------------------
+    - name: Set a description
+      kcjones91.box.folder:
+        name: "{{ test_folder }}"
+        description: first description
+      register: described
+
+    - name: Set the same description again
+      kcjones91.box.folder:
+        name: "{{ test_folder }}"
+        description: first description
+      register: described_again
+
+    - name: Change the description (check mode)
+      kcjones91.box.folder:
+        name: "{{ test_folder }}"
+        description: second description
+      check_mode: true
+      register: redescribe_check
+
+    - name: Read the description after check mode
+      kcjones91.box.folder_info:
+        folder_id: "{{ created.folder.id }}"
+        list_items: false
+      register: description_after_check
+
+    - name: Assert description updates are idempotent and check mode is honored
+      ansible.builtin.assert:
+        that:
+          - described is changed
+          - described.folder.description == "first description"
+          - described_again is not changed
+          - redescribe_check is changed
+          - redescribe_check.folder.description == "second description"
+          - description_after_check.folder.description == "first description"
+
+    # ---- nested ---------------------------------------------------------
+    - name: Create a subfolder
+      kcjones91.box.folder:
+        name: child
+        parent_id: "{{ created.folder.id }}"
+      register: child
+
+    - name: Assert the subfolder is under the test folder
+      ansible.builtin.assert:
+        that:
+          - child is changed
+          - child.folder.parent_id == created.folder.id
+
+    # ---- delete ---------------------------------------------------------
+    - name: Delete a non-empty folder without recursive
+      kcjones91.box.folder:
+        name: "{{ test_folder }}"
+        state: absent
+      register: delete_nonempty
+      ignore_errors: true
+
+    - name: Assert deleting a non-empty folder needs recursive
+      ansible.builtin.assert:
+        that:
+          - delete_nonempty is failed
+          - "'Box API error' in delete_nonempty.msg"
+
+    - name: Delete folder (check mode)
+      kcjones91.box.folder:
+        name: "{{ test_folder }}"
+        state: absent
+        recursive: true
+      check_mode: true
+      register: delete_check
+
+    - name: Confirm the folder survived check mode
+      kcjones91.box.folder_info:
+        folder_id: "{{ created.folder.id }}"
+        list_items: false
+      register: survived
+
+    - name: Delete folder
+      kcjones91.box.folder:
+        name: "{{ test_folder }}"
+        state: absent
+        recursive: true
+      register: deleted
+
+    - name: Delete folder again
+      kcjones91.box.folder:
+        name: "{{ test_folder }}"
+        state: absent
+        recursive: true
+      register: deleted_again
+
+    - name: Assert delete behaves correctly
+      ansible.builtin.assert:
+        that:
+          - delete_check is changed
+          - survived.exists
+          - deleted is changed
+          - deleted.folder.id == created.folder.id
+          - deleted_again is not changed
+          - deleted_again.folder == {}
+
+  always:
+    - name: Clean up the test folder
+      kcjones91.box.folder:
+        name: "{{ test_folder }}"
+        state: absent
+        recursive: true
+      when: test_folder is defined
+      register: cleanup
+      ignore_errors: true # best effort: never mask the real test failure

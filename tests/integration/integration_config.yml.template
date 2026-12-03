@@ -1,0 +1,15 @@
+---
+# Box credentials for `ansible-test integration`.
+#
+#   cp tests/integration/integration_config.yml.template tests/integration/integration_config.yml
+#
+# integration_config.yml is git-ignored. Fill in ONE of the methods below and
+# leave the other commented out.
+
+# Developer token (quick local runs; expires 60 minutes after it is generated)
+# box_developer_token: ""
+
+# Client Credentials Grant (CI and repeatable runs)
+# box_client_id: ""
+# box_client_secret: ""
+# box_enterprise_id: ""

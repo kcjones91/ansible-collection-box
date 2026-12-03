@@ -1,0 +1,12 @@
+---
+minor_changes:
+  - box_client - when no Box credentials are configured, fail with one message that explains both
+    authentication methods instead of asking for Client Credentials Grant fields.
+  - box_client - show only the Box SDK's message for non-API errors such as an expired developer
+    token, without the SDK's timestamp and empty underlying-error lines.
+  - collection - require ansible-core 2.19 or newer.
+trivial:
+  - Add integration tests that run every module against a live Box account, and a CI workflow
+    that runs them with Client Credentials Grant secrets.
+  - Remove the unit-source CI job, which tests ansible-core releases this collection does not
+    support. The unit-galaxy job runs the unit tests across the supported matrix.

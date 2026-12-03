@@ -1,0 +1,109 @@
+---
+- name: Test kcjones91.box.folder_info
+  module_defaults:
+    group/kcjones91.box.box:
+      developer_token: "{{ box_developer_token | default(omit) }}"
+      client_id: "{{ box_client_id | default(omit) }}"
+      client_secret: "{{ box_client_secret | default(omit) }}"
+      enterprise_id: "{{ box_enterprise_id | default(omit) }}"
+  block:
+    - name: Pick a unique folder name for this run
+      ansible.builtin.set_fact:
+        test_folder: "ansible-test-info-{{ 999999999 | random }}"
+
+    - name: Create a local scratch directory
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: box
+      register: scratch
+
+    - name: Write a local file
+      ansible.builtin.copy:
+        content: "hello\n"
+        dest: "{{ scratch.path }}/notes.txt"
+        mode: "0644"
+
+    - name: Create the test folder
+      kcjones91.box.folder:
+        name: "{{ test_folder }}"
+        description: folder_info test
+      register: folder
+
+    - name: Create a subfolder
+      kcjones91.box.folder:
+        name: archive
+        parent_id: "{{ folder.folder.id }}"
+
+    - name: Upload a file
+      kcjones91.box.file:
+        src: "{{ scratch.path }}/notes.txt"
+        parent_id: "{{ folder.folder.id }}"
+
+    # ---- lookups --------------------------------------------------------
+    - name: Read by ID
+      kcjones91.box.folder_info:
+        folder_id: "{{ folder.folder.id }}"
+      register: by_id
+
+    - name: Read by name without listing items
+      kcjones91.box.folder_info:
+        name: "{{ test_folder }}"
+        list_items: false
+      register: by_name
+
+    - name: Read a folder that does not exist
+      kcjones91.box.folder_info:
+        name: "{{ test_folder }}-missing"
+      register: missing
+
+    - name: Read the root folder
+      kcjones91.box.folder_info:
+        list_items: false
+      register: root
+
+    - name: Assert lookups return the right data
+      ansible.builtin.assert:
+        that:
+          - by_id is not changed
+          - by_id.exists
+          - by_id.folder.id == folder.folder.id
+          - by_id.folder.description == "folder_info test"
+          - by_id.contents | length == 2
+          - by_id.contents | selectattr("name", "equalto", "archive") | map(attribute="type") | list == ["folder"]
+          - by_id.contents | selectattr("name", "equalto", "notes.txt") | map(attribute="type") | list == ["file"]
+          - by_name.exists
+          - by_name.folder.id == folder.folder.id
+          - by_name.contents == []
+          - not missing.exists
+          - missing.folder == {}
+          - root.exists
+          - root.folder.id == "0"
+
+    - name: Pass both folder_id and name
+      kcjones91.box.folder_info:
+        folder_id: "{{ folder.folder.id }}"
+        name: "{{ test_folder }}"
+      register: both
+      ignore_errors: true
+
+    - name: Assert folder_id and name are mutually exclusive
+      ansible.builtin.assert:
+        that:
+          - both is failed
+          - "'mutually exclusive' in both.msg"
+
+  always:
+    - name: Clean up the Box folder
+      kcjones91.box.folder:
+        name: "{{ test_folder }}"
+        state: absent
+        recursive: true
+      when: test_folder is defined
+      register: cleanup
+      ignore_errors: true # best effort: never mask the real test failure
+
+    - name: Clean up the local scratch directory
+      ansible.builtin.file:
+        path: "{{ scratch.path }}"
+        state: absent
+      when: scratch.path is defined
