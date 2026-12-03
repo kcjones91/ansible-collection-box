@@ -1,6 +1,7 @@
 # kcjones91.box
 
 [![CI](https://github.com/kcjones91/ansible-collection-box/actions/workflows/tests.yml/badge.svg)](https://github.com/kcjones91/ansible-collection-box/actions/workflows/tests.yml)
+[![Integration](https://github.com/kcjones91/ansible-collection-box/actions/workflows/integration.yml/badge.svg)](https://github.com/kcjones91/ansible-collection-box/actions/workflows/integration.yml)
 
 An Ansible collection for managing [Box](https://www.box.com) content, built on Box's official
 Python SDK ([`box-sdk-gen`](https://github.com/box/box-python-sdk-gen)).
@@ -25,7 +26,7 @@ Name | Description
 <!--start requires_ansible-->
 ## Ansible version compatibility
 
-This collection has been tested against following Ansible versions: **>=2.16.0**.
+This collection has been tested against following Ansible versions: **>=2.19.0**.
 
 For collections that support Ansible 2.9, please ensure you update your `network_os` to use the
 fully qualified collection name (for example, `cisco.ios.ios`).
@@ -107,10 +108,25 @@ ansible-test sanity --python 3.13 --requirements    # docs, lint, import checks
 ansible-test units --python 3.13 --requirements     # mocked-SDK unit tests
 ```
 
+### Integration tests
+
+The targets in `tests/integration/targets` run every module against a live Box account. Each run
+works in uniquely named folders and removes them afterwards. They are marked `unsupported`, so
+they only run when asked for explicitly:
+
+```bash
+cp tests/integration/integration_config.yml.template tests/integration/integration_config.yml
+# edit integration_config.yml and fill in one auth method (the file is git-ignored)
+ansible-test integration --allow-unsupported --python 3.13
+```
+
+CI runs them on every push to `main`, on pull requests from this repository, and weekly. The
+workflow reads a Client Credentials Grant app from the `BOX_CLIENT_ID`, `BOX_CLIENT_SECRET` and
+`BOX_ENTERPRISE_ID` repository secrets, and skips itself when they are not set.
+
 ## Roadmap
 
 - `file_info` module
-- Integration tests against a Box developer account using CCG in CI
 - Publish to Ansible Galaxy
 
 ## License

@@ -85,9 +85,19 @@ def get_client(module):
         )
 
     params = module.params
-    method = params.get("auth_method") or (
-        "developer_token" if params.get("developer_token") else "ccg"
-    )
+    method = params.get("auth_method")
+    if method is None:
+        if params.get("developer_token"):
+            method = "developer_token"
+        elif params.get("client_id") or params.get("client_secret"):
+            method = "ccg"
+        else:
+            module.fail_json(
+                msg="No Box credentials found. Set developer_token (or the BOX_DEVELOPER_TOKEN "
+                "environment variable) for a developer token, or client_id, client_secret and "
+                "enterprise_id or user_id (or the matching BOX_* environment variables) for "
+                "Client Credentials Grant.",
+            )
 
     if method == "developer_token":
         if not params.get("developer_token"):

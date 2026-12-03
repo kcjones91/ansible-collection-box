@@ -1,0 +1,3 @@
+# Talks to a live Box account. Requires credentials in
+# tests/integration/integration_config.yml (see the .template next to it).
+unsupported

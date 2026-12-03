@@ -1,1 +1,3 @@
 output/
+# Holds Box credentials for integration tests. Never commit it.
+integration/integration_config.yml
