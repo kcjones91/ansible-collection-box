@@ -1,0 +1,4 @@
+---
+release_summary: |
+  Initial release of the ``kcjones91.box`` collection, with modules to manage Box folders and files
+  using the official Box Python SDK.

@@ -1,0 +1,7 @@
+---
+requires_ansible: ">=2.16.0"
+action_groups:
+  box:
+    - file
+    - folder
+    - folder_info

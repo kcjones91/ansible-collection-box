@@ -1,0 +1,7 @@
+[flake8]
+# Match black (see pyproject.toml).
+max-line-length = 100
+extend-ignore = E203
+per-file-ignores =
+    # Ansible modules must define DOCUMENTATION, EXAMPLES and RETURN before their imports.
+    plugins/modules/*.py: E402

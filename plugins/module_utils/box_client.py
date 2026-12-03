@@ -1,0 +1,227 @@
+# -*- coding: utf-8 -*-
+# Copyright (c) 2026 Kyle Jones
+# GNU General Public License v3.0+ (see LICENSE or https://www.gnu.org/licenses/gpl-3.0.txt)
+
+"""Shared Box API helpers for the kcjones91.box collection."""
+
+from __future__ import absolute_import, division, print_function
+
+
+__metaclass__ = type
+
+import traceback
+
+from ansible.module_utils.basic import env_fallback, missing_required_lib
+
+
+BOX_SDK_IMPORT_ERROR = None
+try:
+    from box_sdk_gen import (
+        BoxAPIError,
+        BoxCCGAuth,
+        BoxClient,
+        BoxDeveloperTokenAuth,
+        BoxSDKError,
+        CCGConfig,
+    )
+
+    HAS_BOX_SDK = True
+except ImportError:
+    HAS_BOX_SDK = False
+    BOX_SDK_IMPORT_ERROR = traceback.format_exc()
+    BoxAPIError = BoxSDKError = Exception  # keeps except clauses valid without the SDK
+
+ROOT_FOLDER_ID = "0"
+PAGE_SIZE = 1000
+
+__all__ = [
+    "BOX_AUTH_MUTUALLY_EXCLUSIVE",
+    "BoxAPIError",
+    "BoxSDKError",
+    "HAS_BOX_SDK",
+    "ROOT_FOLDER_ID",
+    "box_auth_argument_spec",
+    "fail_from_box_error",
+    "file_to_dict",
+    "find_child_file",
+    "find_child_folder",
+    "find_child_item",
+    "folder_to_dict",
+    "get_client",
+    "item_to_dict",
+    "iter_folder_items",
+]
+
+
+def box_auth_argument_spec():
+    """Return the auth options every module in this collection accepts."""
+    return dict(
+        auth_method=dict(type="str", choices=["developer_token", "ccg"]),
+        developer_token=dict(
+            type="str",
+            no_log=True,
+            fallback=(env_fallback, ["BOX_DEVELOPER_TOKEN"]),
+        ),
+        client_id=dict(type="str", fallback=(env_fallback, ["BOX_CLIENT_ID"])),
+        client_secret=dict(
+            type="str",
+            no_log=True,
+            fallback=(env_fallback, ["BOX_CLIENT_SECRET"]),
+        ),
+        enterprise_id=dict(type="str", fallback=(env_fallback, ["BOX_ENTERPRISE_ID"])),
+        user_id=dict(type="str", fallback=(env_fallback, ["BOX_USER_ID"])),
+    )
+
+
+BOX_AUTH_MUTUALLY_EXCLUSIVE = [("enterprise_id", "user_id")]
+
+
+def get_client(module):
+    """Build an authenticated BoxClient from module params, or fail the module."""
+    if not HAS_BOX_SDK:
+        module.fail_json(
+            msg=missing_required_lib("box-sdk-gen"),
+            exception=BOX_SDK_IMPORT_ERROR,
+        )
+
+    params = module.params
+    method = params.get("auth_method") or (
+        "developer_token" if params.get("developer_token") else "ccg"
+    )
+
+    if method == "developer_token":
+        if not params.get("developer_token"):
+            module.fail_json(
+                msg="auth_method=developer_token requires developer_token "
+                "or the BOX_DEVELOPER_TOKEN environment variable.",
+            )
+        auth = BoxDeveloperTokenAuth(token=params["developer_token"])
+    else:
+        missing = [k for k in ("client_id", "client_secret") if not params.get(k)]
+        if missing:
+            module.fail_json(
+                msg="auth_method=ccg requires %s (or the matching BOX_* environment "
+                "variables)." % ", ".join(missing),
+            )
+        if not (params.get("enterprise_id") or params.get("user_id")):
+            module.fail_json(
+                msg="auth_method=ccg requires enterprise_id or user_id.",
+            )
+        auth = BoxCCGAuth(
+            config=CCGConfig(
+                client_id=params["client_id"],
+                client_secret=params["client_secret"],
+                enterprise_id=params.get("enterprise_id"),
+                user_id=params.get("user_id"),
+            ),
+        )
+    return BoxClient(auth=auth)
+
+
+def fail_from_box_error(module, err, action):
+    """Fail the module with a readable message from a Box SDK error.
+
+    Modules catch BoxSDKError (the SDK's base class) and pass it here.
+    API errors carry an HTTP status and Box error code; other SDK errors
+    (network, auth setup) only have a message.
+    """
+    if not isinstance(err, BoxAPIError):
+        module.fail_json(msg="Box SDK error while %s: %s" % (action, err))
+    status = None
+    code = None
+    response = getattr(err, "response_info", None)
+    if response is not None:
+        status = getattr(response, "status_code", None)
+        code = getattr(response, "code", None)
+    msg = "Box API error while %s" % action
+    if status:
+        msg += " (HTTP %s%s)" % (status, ", %s" % code if code else "")
+    msg += ": %s" % (getattr(err, "message", None) or str(err))
+    module.fail_json(msg=msg, status_code=status, error_code=code)
+
+
+def iter_folder_items(client, folder_id, fields=None):
+    """Yield every item in a folder, following marker-based pagination."""
+    marker = None
+    while True:
+        page = client.folders.get_folder_items(
+            folder_id,
+            fields=fields or ["type", "id", "name"],
+            usemarker=True,
+            marker=marker,
+            limit=PAGE_SIZE,
+        )
+        yield from page.entries or []
+        marker = page.next_marker
+        if not marker:
+            return
+
+
+def find_child_item(client, parent_id, name, item_type, fields=None):
+    """Return the item of item_type called name inside parent_id, or None.
+
+    Box names are unique per parent without regard to case, so the
+    comparison is case-insensitive to match what the API will accept.
+    """
+    wanted = name.casefold()
+    for entry in iter_folder_items(client, parent_id, fields=fields):
+        if entry.type == item_type and (entry.name or "").casefold() == wanted:
+            return entry
+    return None
+
+
+def find_child_folder(client, parent_id, name):
+    """Return the subfolder of parent_id called name, or None."""
+    return find_child_item(client, parent_id, name, "folder")
+
+
+def find_child_file(client, parent_id, name):
+    """Return the file in parent_id called name, or None.
+
+    Requests the sha1 and size fields so callers can compare content
+    without a second API call.
+    """
+    return find_child_item(
+        client,
+        parent_id,
+        name,
+        "file",
+        fields=["type", "id", "name", "sha1", "size"],
+    )
+
+
+def file_to_dict(file_obj):
+    """Return a JSON-friendly summary of a Box file object."""
+    data = file_obj.to_dict() if hasattr(file_obj, "to_dict") else dict(file_obj)
+    parent = data.get("parent") or {}
+    version = data.get("file_version") or {}
+    return dict(
+        id=data.get("id"),
+        name=data.get("name"),
+        parent_id=parent.get("id"),
+        size=data.get("size"),
+        sha1=data.get("sha1"),
+        version_id=version.get("id"),
+        modified_at=data.get("modified_at"),
+    )
+
+
+def folder_to_dict(folder):
+    """Return a JSON-friendly summary of a Box folder object."""
+    data = folder.to_dict() if hasattr(folder, "to_dict") else dict(folder)
+    parent = data.get("parent") or {}
+    return dict(
+        id=data.get("id"),
+        name=data.get("name"),
+        description=data.get("description"),
+        parent_id=parent.get("id"),
+        created_at=data.get("created_at"),
+        modified_at=data.get("modified_at"),
+        item_count=(data.get("item_collection") or {}).get("total_count"),
+    )
+
+
+def item_to_dict(item):
+    """Return a JSON-friendly summary of a folder entry (file, folder or web link)."""
+    item_type = getattr(item.type, "value", item.type)
+    return dict(id=item.id, name=getattr(item, "name", None), type=item_type)
