@@ -1,0 +1,132 @@
+---
+- name: Test kcjones91.box.file_info
+  module_defaults:
+    group/kcjones91.box.box:
+      developer_token: "{{ box_developer_token | default(omit) }}"
+      client_id: "{{ box_client_id | default(omit) }}"
+      client_secret: "{{ box_client_secret | default(omit) }}"
+      enterprise_id: "{{ box_enterprise_id | default(omit) }}"
+  block:
+    - name: Pick a unique folder name for this run
+      ansible.builtin.set_fact:
+        test_folder: "ansible-test-fileinfo-{{ 999999999 | random }}"
+
+    - name: Create a local scratch directory
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: box
+      register: scratch
+
+    - name: Write a local file
+      ansible.builtin.copy:
+        content: "file_info test\n"
+        dest: "{{ scratch.path }}/report.txt"
+        mode: "0644"
+
+    - name: Checksum the local file the same way Box does
+      ansible.builtin.stat:
+        path: "{{ scratch.path }}/report.txt"
+        checksum_algorithm: sha1
+      register: local_file
+
+    - name: Create the test folder
+      kcjones91.box.folder:
+        name: "{{ test_folder }}"
+      register: folder
+
+    - name: Create a subfolder named like a file
+      kcjones91.box.folder:
+        name: notes.txt
+        parent_id: "{{ folder.folder.id }}"
+
+    - name: Upload the file
+      kcjones91.box.file:
+        src: "{{ scratch.path }}/report.txt"
+        parent_id: "{{ folder.folder.id }}"
+      register: uploaded
+
+    # ---- lookups --------------------------------------------------------
+    - name: Read by ID
+      kcjones91.box.file_info:
+        file_id: "{{ uploaded.file.id }}"
+      register: by_id
+
+    - name: Read by name, in different case
+      kcjones91.box.file_info:
+        name: REPORT.TXT
+        parent_id: "{{ folder.folder.id }}"
+      register: by_name
+
+    - name: Read by name in check mode
+      kcjones91.box.file_info:
+        name: report.txt
+        parent_id: "{{ folder.folder.id }}"
+      check_mode: true
+      register: by_name_check
+
+    - name: Read a file that does not exist
+      kcjones91.box.file_info:
+        name: missing.txt
+        parent_id: "{{ folder.folder.id }}"
+      register: missing
+
+    - name: Read a name that only matches a folder
+      kcjones91.box.file_info:
+        name: notes.txt
+        parent_id: "{{ folder.folder.id }}"
+      register: folder_only
+
+    - name: Assert lookups return the right data
+      ansible.builtin.assert:
+        that:
+          - by_id is not changed
+          - by_id.exists
+          - by_id.file.id == uploaded.file.id
+          - by_id.file.name == "report.txt"
+          - by_id.file.parent_id == folder.folder.id
+          - by_id.file.size == local_file.stat.size
+          - by_id.file.sha1 == local_file.stat.checksum
+          - by_id.file.version_id == uploaded.file.version_id
+          - by_name.exists
+          - by_name.file.id == uploaded.file.id
+          - by_name_check is not changed
+          - by_name_check.file.id == uploaded.file.id
+          - not missing.exists
+          - missing.file == {}
+          - not folder_only.exists
+
+    # ---- errors ---------------------------------------------------------
+    - name: Read an ID that does not exist
+      kcjones91.box.file_info:
+        file_id: "1"
+      register: bad_id
+      ignore_errors: true
+
+    - name: Pass neither file_id nor name
+      kcjones91.box.file_info: # noqa: args[module] - missing arguments are what this task tests
+      register: no_lookup
+      ignore_errors: true
+
+    - name: Assert errors are clear
+      ansible.builtin.assert:
+        that:
+          - bad_id is failed
+          - "'Box API error' in bad_id.msg"
+          - no_lookup is failed
+          - "'one of the following is required' in no_lookup.msg"
+
+  always:
+    - name: Clean up the Box folder
+      kcjones91.box.folder:
+        name: "{{ test_folder }}"
+        state: absent
+        recursive: true
+      when: test_folder is defined
+      register: cleanup
+      ignore_errors: true # best effort: never mask the real test failure
+
+    - name: Clean up the local scratch directory
+      ansible.builtin.file:
+        path: "{{ scratch.path }}"
+        state: absent
+      when: scratch.path is defined

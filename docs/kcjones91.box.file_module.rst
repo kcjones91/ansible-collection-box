@@ -228,6 +228,14 @@ Notes
    - All modules in this collection belong to the ``kcjones91.box.box`` action group, so authentication can be set once with ``module_defaults``.
 
 
+See Also
+--------
+
+.. seealso::
+
+   :ref:`kcjones91.box.file_info_module`
+      The official documentation on the **kcjones91.box.file_info** module.
+
 
 Examples
 --------

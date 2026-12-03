@@ -3,5 +3,6 @@ requires_ansible: ">=2.19.0"
 action_groups:
   box:
     - file
+    - file_info
     - folder
     - folder_info

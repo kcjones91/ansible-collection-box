@@ -59,6 +59,8 @@ attributes:
   diff_mode:
     support: none
     description: Diff output is not implemented.
+seealso:
+  - module: kcjones91.box.file_info
 notes:
   - New files larger than 50 MB are sent with Box's chunked upload API.
   - Uploading a new version of an existing file larger than 50 MB is not supported yet, and fails
