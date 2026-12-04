@@ -16,25 +16,34 @@ short_description: Get details and contents of a Box folder
 version_added: "0.1.0"
 description:
   - Returns a Box folder's details and the items it contains.
-  - Look the folder up either by O(folder_id), or by O(name) under O(parent_id).
+  - Look the folder up by O(folder_id), by O(name) under O(parent_id), or by its full O(path).
+  - With none of these, returns the root C(All Files) folder.
 author:
   - Kyle Jones (@kcjones91)
 options:
   folder_id:
     description:
       - ID of the folder. V(0) is the root C(All Files) folder.
-      - Mutually exclusive with O(name).
+      - Mutually exclusive with O(name) and O(path).
     type: str
   name:
     description:
       - Name of the folder to find under O(parent_id), matched without regard to case.
-      - Mutually exclusive with O(folder_id).
+      - Mutually exclusive with O(folder_id) and O(path).
     type: str
   parent_id:
     description:
       - ID of the folder to search in when using O(name).
+      - Mutually exclusive with O(path).
     type: str
     default: "0"
+  path:
+    description:
+      - Full path of the folder, starting at the root C(All Files) folder, for example
+        V(/Reports/2026). V(/) is the root folder. The leading slash is optional.
+      - Each name along the path is matched without regard to case.
+      - Mutually exclusive with O(folder_id), O(name) and O(parent_id).
+    type: str
   list_items:
     description:
       - Whether to return the folder's items in RV(contents).
@@ -67,6 +76,11 @@ EXAMPLES = r"""
     list_items: false
   register: reports
 
+- name: Look up a folder by path
+  kcjones91.box.folder_info:
+    path: /Reports/2026
+  register: reports_2026
+
 - name: Look up a folder by ID
   kcjones91.box.folder_info:
     folder_id: "123456789"
@@ -74,7 +88,7 @@ EXAMPLES = r"""
 
 RETURN = r"""
 exists:
-  description: Whether the folder was found. Only false when looking up by O(name).
+  description: Whether the folder was found. Only false when looking up by O(name) or O(path).
   returned: always
   type: bool
   sample: true
@@ -119,6 +133,8 @@ from ansible_collections.kcjones91.box.plugins.module_utils.box_client import (
     get_client,
     item_to_dict,
     iter_folder_items,
+    resolve_folder_path,
+    split_box_path,
 )
 
 
@@ -129,11 +145,13 @@ def main():
         folder_id=dict(type="str"),
         name=dict(type="str"),
         parent_id=dict(type="str", default="0"),
+        path=dict(type="str"),
         list_items=dict(type="bool", default=True),
     )
     module = AnsibleModule(
         argument_spec=argument_spec,
-        mutually_exclusive=BOX_AUTH_MUTUALLY_EXCLUSIVE + [("folder_id", "name")],
+        mutually_exclusive=BOX_AUTH_MUTUALLY_EXCLUSIVE
+        + [("folder_id", "name", "path"), ("path", "parent_id")],
         supports_check_mode=True,
     )
 
@@ -141,8 +159,21 @@ def main():
     params = module.params
     try:
         folder_id = params["folder_id"]
-        if params["name"]:
-            match = find_child_folder(client, params["parent_id"], params["name"])
+        parent_id, name = params["parent_id"], params["name"]
+        if params["path"] is not None:
+            try:
+                names = split_box_path(params["path"])
+            except ValueError as err:
+                module.fail_json(msg=str(err))
+            if names:
+                parent_id, dummy = resolve_folder_path(module, client, names[:-1])
+                name = names[-1]
+            else:
+                folder_id = ROOT_FOLDER_ID
+        if name:
+            match = None
+            if parent_id is not None:
+                match = find_child_folder(client, parent_id, name)
             if match is None:
                 module.exit_json(changed=False, exists=False, folder={}, contents=[])
             folder_id = match.id

@@ -70,3 +70,47 @@ def run_module(capsys):
         return json.loads(capsys.readouterr().out)
 
     return _run
+
+
+class FakeTree:
+    """A tiny in-memory Box folder tree wired into a mocked client.
+
+    ``folders`` maps a folder ID to the entries inside it. get_folder_items() lists them
+    and create_folder() adds to them, so tests can walk paths several levels deep.
+    """
+
+    def __init__(self, client):
+        """Start with an empty root and hook the client's folder calls."""
+        self.folders = {"0": []}
+        self.next_id = 100
+        self.created = []
+        client.folders.get_folder_items.side_effect = self.get_folder_items
+        client.folders.create_folder.side_effect = self.create_folder
+
+    def add_folder(self, parent_id, name):
+        """Add a folder under parent_id and return its ID."""
+        folder_id = str(self.next_id)
+        self.next_id += 1
+        self.folders[parent_id].append(entry(folder_id, name, "folder"))
+        self.folders[folder_id] = []
+        return folder_id
+
+    def add_file(self, parent_id, item):
+        """Add a file object (anything with id, name, type) under parent_id."""
+        self.folders[parent_id].append(item)
+
+    def get_folder_items(self, folder_id, **kwargs):
+        """Mimic FoldersManager.get_folder_items with a single page."""
+        return page(list(self.folders[folder_id]))
+
+    def create_folder(self, name, parent):
+        """Mimic FoldersManager.create_folder and record the call."""
+        folder_id = self.add_folder(parent.id, name)
+        self.created.append((parent.id, name))
+        return make_folder(folder_id, name, parent_id=parent.id)
+
+
+@pytest.fixture
+def tree(client):
+    """A FakeTree attached to the mocked client."""
+    return FakeTree(client)

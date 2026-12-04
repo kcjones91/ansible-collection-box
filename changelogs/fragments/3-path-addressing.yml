@@ -1,0 +1,8 @@
+---
+minor_changes:
+  - folder - add the ``path`` option to address a folder by its full path, and the ``parents``
+    option to create missing folders along that path.
+  - folder_info - add the ``path`` option to look a folder up by its full path.
+  - file - add the ``path`` option to address a file by its full path, and the ``parents`` option
+    to create missing folders along that path.
+  - file_info - add the ``path`` option to look a file up by its full path.

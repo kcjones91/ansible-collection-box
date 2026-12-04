@@ -15,22 +15,39 @@ module: folder
 short_description: Create, update or delete a Box folder
 version_added: "0.1.0"
 description:
-  - Ensures a folder with a given name exists, or does not exist, under a parent folder in Box.
-  - Idempotent. The folder is matched by name under O(parent_id), without regard to case,
-    the same way Box enforces unique names.
+  - Ensures a folder exists, or does not exist, in Box.
+  - Identify the folder either by O(name) under O(parent_id), or by its full O(path).
+  - Idempotent. Folders are matched by name without regard to case, the same way Box enforces
+    unique names.
 author:
   - Kyle Jones (@kcjones91)
 options:
   name:
     description:
       - Name of the folder.
+      - Mutually exclusive with O(path). One of O(name) or O(path) is required.
     type: str
-    required: true
   parent_id:
     description:
       - ID of the parent folder. V(0) is the root C(All Files) folder.
+      - Mutually exclusive with O(path).
     type: str
     default: "0"
+  path:
+    description:
+      - Full path of the folder, starting at the root C(All Files) folder, for example
+        V(/Reports/2026). The leading slash is optional.
+      - Each name along the path is matched without regard to case.
+      - Mutually exclusive with O(name) and O(parent_id).
+    type: str
+  parents:
+    description:
+      - When O(state=present) and using O(path), create any missing folders along the path,
+        like C(mkdir -p).
+      - Without this, a missing folder along the path is an error.
+      - Ignored when O(state=absent); a folder whose parent does not exist is already absent.
+    type: bool
+    default: false
   description:
     description:
       - Description of the folder.
@@ -72,6 +89,11 @@ EXAMPLES = r"""
     name: "2026"
     parent_id: "{{ reports.folder.id }}"
 
+- name: The same folder by path, creating any missing folders along the way
+  kcjones91.box.folder:
+    path: /Reports/2026
+    parents: true
+
 - name: Remove a scratch folder and everything in it
   kcjones91.box.folder:
     name: scratch
@@ -96,7 +118,8 @@ folder:
     - The folder after the change.
     - When O(state=absent), the folder that was (or in check mode, would be) deleted,
       or an empty dict if it did not exist.
-    - In check mode, when the folder would be created, only O(name) and O(parent_id) are known.
+    - In check mode, when the folder would be created, only its name, parent and description
+      are known. If its parent folders would be created too, its C(parent_id) is null.
   returned: always
   type: dict
   sample:
@@ -119,6 +142,7 @@ from ansible_collections.kcjones91.box.plugins.module_utils.box_client import (
     find_child_folder,
     folder_to_dict,
     get_client,
+    parent_and_name,
 )
 
 
@@ -130,9 +154,20 @@ except ImportError:
 
 def ensure_present(module, client):
     """Make the folder exist with the wanted description. Return (changed, folder dict)."""
-    name = module.params["name"]
-    parent_id = module.params["parent_id"]
     wanted_description = module.params["description"]
+    parent_id, name, parents_created = parent_and_name(
+        module,
+        client,
+        create=module.params["parents"],
+    )
+    if parent_id is None:
+        if not parents_created:
+            module.fail_json(
+                msg="A parent folder in path %r does not exist. Set parents=true to create it."
+                % module.params["path"],
+            )
+        # Check mode, and folders along the path would be created first.
+        return True, dict(name=name, parent_id=None, description=wanted_description)
 
     existing = find_child_folder(client, parent_id, name)
 
@@ -159,16 +194,15 @@ def ensure_present(module, client):
         )
         return True, folder_to_dict(folder)
 
-    return False, folder_to_dict(folder)
+    return parents_created, folder_to_dict(folder)
 
 
 def ensure_absent(module, client):
     """Delete the folder if it exists. Return (changed, folder dict)."""
-    existing = find_child_folder(
-        client,
-        module.params["parent_id"],
-        module.params["name"],
-    )
+    parent_id, name, dummy = parent_and_name(module, client)
+    if parent_id is None:
+        return False, {}
+    existing = find_child_folder(client, parent_id, name)
     if existing is None:
         return False, {}
 
@@ -185,22 +219,25 @@ def main():
     """Run the module."""
     argument_spec = box_auth_argument_spec()
     argument_spec.update(
-        name=dict(type="str", required=True),
+        name=dict(type="str"),
         parent_id=dict(type="str", default="0"),
+        path=dict(type="str"),
+        parents=dict(type="bool", default=False),
         description=dict(type="str"),
         state=dict(type="str", choices=["present", "absent"], default="present"),
         recursive=dict(type="bool", default=False),
     )
     module = AnsibleModule(
         argument_spec=argument_spec,
-        mutually_exclusive=BOX_AUTH_MUTUALLY_EXCLUSIVE,
+        mutually_exclusive=BOX_AUTH_MUTUALLY_EXCLUSIVE + [("path", "name"), ("path", "parent_id")],
+        required_one_of=[("name", "path")],
         supports_check_mode=True,
     )
 
     client = get_client(module)
     action = "%s folder %r" % (
         "ensuring" if module.params["state"] == "present" else "removing",
-        module.params["name"],
+        module.params["path"] or module.params["name"],
     )
     try:
         if module.params["state"] == "present":

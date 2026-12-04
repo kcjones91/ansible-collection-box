@@ -16,25 +16,34 @@ short_description: Get details of a file in Box
 version_added: "0.1.0"
 description:
   - Returns a Box file's details, including its size, SHA-1 and current version.
-  - Look the file up either by O(file_id), or by O(name) under O(parent_id).
+  - Look the file up by O(file_id), by O(name) under O(parent_id), or by its full O(path).
 author:
   - Kyle Jones (@kcjones91)
 options:
   file_id:
     description:
       - ID of the file.
-      - Mutually exclusive with O(name). One of O(file_id) or O(name) is required.
+      - Mutually exclusive with O(name) and O(path). One of O(file_id), O(name) or O(path) is
+        required.
     type: str
   name:
     description:
       - Name of the file to find under O(parent_id), matched without regard to case.
-      - Mutually exclusive with O(file_id). One of O(file_id) or O(name) is required.
+      - Mutually exclusive with O(file_id) and O(path).
     type: str
   parent_id:
     description:
       - ID of the folder to search in when using O(name). V(0) is the root C(All Files) folder.
+      - Mutually exclusive with O(path).
     type: str
     default: "0"
+  path:
+    description:
+      - Full path of the file, starting at the root C(All Files) folder, for example
+        V(/Reports/2026/q4.pdf). The leading slash is optional.
+      - Each name along the path is matched without regard to case.
+      - Mutually exclusive with O(file_id), O(name) and O(parent_id).
+    type: str
 extends_documentation_fragment:
   - kcjones91.box.auth
 attributes:
@@ -60,6 +69,10 @@ EXAMPLES = r"""
   ansible.builtin.debug:
     msg: "{{ report.file.sha1 }}"
   when: report.exists
+
+- name: Look up a file by path
+  kcjones91.box.file_info:
+    path: /Reports/2026/q4.pdf
 
 - name: Look up a file by ID
   kcjones91.box.file_info:
@@ -88,7 +101,8 @@ RETURN = r"""
 exists:
   description:
     - Whether the file was found.
-    - Only false when looking up by O(name). A missing O(file_id) fails with the Box API error.
+    - Only false when looking up by O(name) or O(path). A missing O(file_id) fails with the Box
+      API error.
   returned: always
   type: bool
   sample: true
@@ -137,6 +151,7 @@ from ansible_collections.kcjones91.box.plugins.module_utils.box_client import (
     file_to_dict,
     find_child_file,
     get_client,
+    parent_and_name,
 )
 
 
@@ -147,11 +162,13 @@ def main():
         file_id=dict(type="str"),
         name=dict(type="str"),
         parent_id=dict(type="str", default="0"),
+        path=dict(type="str"),
     )
     module = AnsibleModule(
         argument_spec=argument_spec,
-        mutually_exclusive=BOX_AUTH_MUTUALLY_EXCLUSIVE + [("file_id", "name")],
-        required_one_of=[("file_id", "name")],
+        mutually_exclusive=BOX_AUTH_MUTUALLY_EXCLUSIVE
+        + [("file_id", "name", "path"), ("path", "parent_id")],
+        required_one_of=[("file_id", "name", "path")],
         supports_check_mode=True,
     )
 
@@ -159,8 +176,9 @@ def main():
     params = module.params
     try:
         file_id = params["file_id"]
-        if params["name"]:
-            match = find_child_file(client, params["parent_id"], params["name"])
+        if file_id is None:
+            parent_id, name, dummy = parent_and_name(module, client)
+            match = find_child_file(client, parent_id, name) if parent_id is not None else None
             if match is None:
                 module.exit_json(changed=False, exists=False, file={})
             file_id = match.id

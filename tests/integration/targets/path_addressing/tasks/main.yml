@@ -1,0 +1,156 @@
+---
+- name: Test addressing folders and files by path
+  module_defaults:
+    group/kcjones91.box.box:
+      developer_token: "{{ box_developer_token | default(omit) }}"
+      client_id: "{{ box_client_id | default(omit) }}"
+      client_secret: "{{ box_client_secret | default(omit) }}"
+      enterprise_id: "{{ box_enterprise_id | default(omit) }}"
+  block:
+    - name: Pick a unique root folder for this run
+      ansible.builtin.set_fact:
+        test_root: "ansible-test-paths-{{ 999999999 | random }}"
+
+    - name: Create a local scratch directory
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: box
+      register: scratch
+
+    - name: Write a local file
+      ansible.builtin.copy:
+        content: "path test\n"
+        dest: "{{ scratch.path }}/local-name.txt"
+        mode: "0644"
+
+    # ---- folder ---------------------------------------------------------
+    - name: Create a nested folder without parents
+      kcjones91.box.folder:
+        path: "/{{ test_root }}/a/b"
+      register: no_parents
+      ignore_errors: true
+
+    - name: Create a nested folder with parents (check mode)
+      kcjones91.box.folder:
+        path: "/{{ test_root }}/a/b"
+        parents: true
+      check_mode: true
+      register: parents_check
+
+    - name: Look for the root after check mode
+      kcjones91.box.folder_info:
+        path: "/{{ test_root }}"
+        list_items: false
+      register: root_after_check
+
+    - name: Create a nested folder with parents
+      kcjones91.box.folder:
+        path: "/{{ test_root }}/a/b"
+        parents: true
+      register: nested
+
+    - name: Create it again, in different case and with a trailing slash
+      kcjones91.box.folder:
+        path: "{{ test_root | upper }}/A/B/"
+        parents: true
+      register: nested_again
+
+    - name: Assert folder paths work
+      ansible.builtin.assert:
+        that:
+          - no_parents is failed
+          - "'Set parents=true' in no_parents.msg"
+          - parents_check is changed
+          - not root_after_check.exists
+          - nested is changed
+          - nested.folder.name == "b"
+          - nested_again is not changed
+          - nested_again.folder.id == nested.folder.id
+
+    # ---- folder_info ----------------------------------------------------
+    - name: Read the nested folder by path
+      kcjones91.box.folder_info:
+        path: "/{{ test_root }}/a/b"
+      register: by_path
+
+    - name: Read a path whose parent is missing
+      kcjones91.box.folder_info:
+        path: "/{{ test_root }}/missing/b"
+      register: missing_parent
+
+    - name: Read the root folder by path
+      kcjones91.box.folder_info:
+        path: /
+        list_items: false
+      register: root_by_path
+
+    - name: Assert folder_info paths work
+      ansible.builtin.assert:
+        that:
+          - by_path.exists
+          - by_path.folder.id == nested.folder.id
+          - not missing_parent.exists
+          - root_by_path.folder.id == "0"
+
+    # ---- file -----------------------------------------------------------
+    - name: Upload to a path with new folders, under a different name
+      kcjones91.box.file:
+        src: "{{ scratch.path }}/local-name.txt"
+        path: "/{{ test_root }}/c/d/report.txt"
+        parents: true
+      register: uploaded
+
+    - name: Upload again by path
+      kcjones91.box.file:
+        src: "{{ scratch.path }}/local-name.txt"
+        path: "/{{ test_root }}/c/d/report.txt"
+      register: uploaded_again
+
+    - name: Read the file by path
+      kcjones91.box.file_info:
+        path: "/{{ test_root }}/C/D/REPORT.TXT"
+      register: file_by_path
+
+    - name: Assert file paths work
+      ansible.builtin.assert:
+        that:
+          - uploaded is changed
+          - uploaded.action == "uploaded"
+          - uploaded.file.name == "report.txt"
+          - uploaded_again is not changed
+          - file_by_path.exists
+          - file_by_path.file.id == uploaded.file.id
+
+    - name: Delete the file by path
+      kcjones91.box.file:
+        path: "/{{ test_root }}/c/d/report.txt"
+        state: absent
+      register: deleted
+
+    - name: Delete a file whose parent is missing
+      kcjones91.box.file:
+        path: "/{{ test_root }}/missing/report.txt"
+        state: absent
+      register: deleted_missing
+
+    - name: Assert deleting by path works
+      ansible.builtin.assert:
+        that:
+          - deleted.action == "deleted"
+          - deleted_missing is not changed
+
+  always:
+    - name: Clean up the Box folders
+      kcjones91.box.folder:
+        path: "/{{ test_root }}"
+        state: absent
+        recursive: true
+      when: test_root is defined
+      register: cleanup
+      ignore_errors: true # best effort: never mask the real test failure
+
+    - name: Clean up the local scratch directory
+      ansible.builtin.file:
+        path: "{{ scratch.path }}"
+        state: absent
+      when: scratch.path is defined
