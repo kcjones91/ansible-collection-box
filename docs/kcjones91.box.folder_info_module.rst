@@ -18,7 +18,8 @@ Version added: 0.1.0
 Synopsis
 --------
 - Returns a Box folder's details and the items it contains.
-- Look the folder up either by O(folder_id), or by O(name) under O(parent_id).
+- Look the folder up by O(folder_id), by O(name) under O(parent_id), or by its full O(path).
+- With none of these, returns the root ``All Files`` folder.
 
 
 
@@ -140,7 +141,7 @@ Parameters
                 </td>
                 <td>
                         <div>ID of the folder. V(0) is the root <code>All Files</code> folder.</div>
-                        <div>Mutually exclusive with O(name).</div>
+                        <div>Mutually exclusive with O(name) and O(path).</div>
                 </td>
             </tr>
             <tr>
@@ -176,7 +177,7 @@ Parameters
                 </td>
                 <td>
                         <div>Name of the folder to find under O(parent_id), matched without regard to case.</div>
-                        <div>Mutually exclusive with O(folder_id).</div>
+                        <div>Mutually exclusive with O(folder_id) and O(path).</div>
                 </td>
             </tr>
             <tr>
@@ -193,6 +194,24 @@ Parameters
                 </td>
                 <td>
                         <div>ID of the folder to search in when using O(name).</div>
+                        <div>Mutually exclusive with O(path).</div>
+                </td>
+            </tr>
+            <tr>
+                <td colspan="1">
+                    <div class="ansibleOptionAnchor" id="parameter-"></div>
+                    <b>path</b>
+                    <a class="ansibleOptionLink" href="#parameter-" title="Permalink to this option"></a>
+                    <div style="font-size: small">
+                        <span style="color: purple">string</span>
+                    </div>
+                </td>
+                <td>
+                </td>
+                <td>
+                        <div>Full path of the folder, starting at the root <code>All Files</code> folder, for example V(/Reports/2026). V(/) is the root folder. The leading slash is optional.</div>
+                        <div>Each name along the path is matched without regard to case.</div>
+                        <div>Mutually exclusive with O(folder_id), O(name) and O(parent_id).</div>
                 </td>
             </tr>
             <tr>
@@ -243,6 +262,11 @@ Examples
         list_items: false
       register: reports
 
+    - name: Look up a folder by path
+      kcjones91.box.folder_info:
+        path: /Reports/2026
+      register: reports_2026
+
     - name: Look up a folder by ID
       kcjones91.box.folder_info:
         folder_id: "123456789"
@@ -291,7 +315,7 @@ Common return values are documented `here <https://docs.ansible.com/ansible/late
                 </td>
                 <td>always</td>
                 <td>
-                            <div>Whether the folder was found. Only false when looking up by O(name).</div>
+                            <div>Whether the folder was found. Only false when looking up by O(name) or O(path).</div>
                     <br/>
                         <div style="font-size: smaller"><b>Sample:</b></div>
                         <div style="font-size: smaller; color: blue; word-wrap: break-word; word-break: break-all;">True</div>

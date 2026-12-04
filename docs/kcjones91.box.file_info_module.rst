@@ -18,7 +18,7 @@ Version added: 0.1.0
 Synopsis
 --------
 - Returns a Box file's details, including its size, SHA-1 and current version.
-- Look the file up either by O(file_id), or by O(name) under O(parent_id).
+- Look the file up by O(file_id), by O(name) under O(parent_id), or by its full O(path).
 
 
 
@@ -140,7 +140,7 @@ Parameters
                 </td>
                 <td>
                         <div>ID of the file.</div>
-                        <div>Mutually exclusive with O(name). One of O(file_id) or O(name) is required.</div>
+                        <div>Mutually exclusive with O(name) and O(path). One of O(file_id), O(name) or O(path) is required.</div>
                 </td>
             </tr>
             <tr>
@@ -156,7 +156,7 @@ Parameters
                 </td>
                 <td>
                         <div>Name of the file to find under O(parent_id), matched without regard to case.</div>
-                        <div>Mutually exclusive with O(file_id). One of O(file_id) or O(name) is required.</div>
+                        <div>Mutually exclusive with O(file_id) and O(path).</div>
                 </td>
             </tr>
             <tr>
@@ -173,6 +173,24 @@ Parameters
                 </td>
                 <td>
                         <div>ID of the folder to search in when using O(name). V(0) is the root <code>All Files</code> folder.</div>
+                        <div>Mutually exclusive with O(path).</div>
+                </td>
+            </tr>
+            <tr>
+                <td colspan="1">
+                    <div class="ansibleOptionAnchor" id="parameter-"></div>
+                    <b>path</b>
+                    <a class="ansibleOptionLink" href="#parameter-" title="Permalink to this option"></a>
+                    <div style="font-size: small">
+                        <span style="color: purple">string</span>
+                    </div>
+                </td>
+                <td>
+                </td>
+                <td>
+                        <div>Full path of the file, starting at the root <code>All Files</code> folder, for example V(/Reports/2026/q4.pdf). The leading slash is optional.</div>
+                        <div>Each name along the path is matched without regard to case.</div>
+                        <div>Mutually exclusive with O(file_id), O(name) and O(parent_id).</div>
                 </td>
             </tr>
             <tr>
@@ -230,6 +248,10 @@ Examples
         msg: "{{ report.file.sha1 }}"
       when: report.exists
 
+    - name: Look up a file by path
+      kcjones91.box.file_info:
+        path: /Reports/2026/q4.pdf
+
     - name: Look up a file by ID
       kcjones91.box.file_info:
         file_id: "987654321"
@@ -278,7 +300,7 @@ Common return values are documented `here <https://docs.ansible.com/ansible/late
                 <td>always</td>
                 <td>
                             <div>Whether the file was found.</div>
-                            <div>Only false when looking up by O(name). A missing O(file_id) fails with the Box API error.</div>
+                            <div>Only false when looking up by O(name) or O(path). A missing O(file_id) fails with the Box API error.</div>
                     <br/>
                         <div style="font-size: smaller"><b>Sample:</b></div>
                         <div style="font-size: smaller; color: blue; word-wrap: break-word; word-break: break-all;">True</div>

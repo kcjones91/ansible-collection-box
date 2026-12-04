@@ -20,8 +20,8 @@ description:
     file is never uploaded again.
   - When the content differs, a new version of the existing Box file is uploaded, which keeps the
     file's ID, shared links and version history.
-  - Files are matched by name under O(parent_id), without regard to case, the same way Box enforces
-    unique names.
+  - Identify the file either by O(name) under O(parent_id), or by its full O(path).
+  - Files are matched by name without regard to case, the same way Box enforces unique names.
 author:
   - Kyle Jones (@kcjones91)
 options:
@@ -34,13 +34,31 @@ options:
     description:
       - Name of the file in Box.
       - Defaults to the file name of O(src).
-      - Required when O(state=absent).
+      - Mutually exclusive with O(path).
+      - When O(state=absent), one of O(name) or O(path) is required.
     type: str
   parent_id:
     description:
       - ID of the Box folder that holds the file. V(0) is the root C(All Files) folder.
+      - Mutually exclusive with O(path).
     type: str
     default: "0"
+  path:
+    description:
+      - Full path of the file in Box, starting at the root C(All Files) folder, for example
+        V(/Reports/2026/q4.pdf). The leading slash is optional.
+      - The last name in the path is the file name, so it can differ from the name of O(src).
+      - Each name along the path is matched without regard to case.
+      - Mutually exclusive with O(name) and O(parent_id).
+    type: str
+  parents:
+    description:
+      - When O(state=present) and using O(path), create any missing folders along the path,
+        like C(mkdir -p).
+      - Without this, a missing folder along the path is an error.
+      - Ignored when O(state=absent).
+    type: bool
+    default: false
   state:
     description:
       - V(present) uploads the file if it is missing, or uploads a new version if its content
@@ -80,6 +98,12 @@ EXAMPLES = r"""
     name: q4-final.pdf
     parent_id: "123456789"
 
+- name: Upload to a path, creating the folders along the way
+  kcjones91.box.file:
+    src: /srv/reports/q4.pdf
+    path: /Reports/2026/q4.pdf
+    parents: true
+
 - name: Upload every report in a directory
   kcjones91.box.file:
     src: "{{ item }}"
@@ -100,6 +124,7 @@ file:
     - When O(state=absent), the file that was (or in check mode, would be) deleted, or an empty
       dict if it did not exist.
     - In check mode, when the file would be uploaded, only the local name, size and SHA-1 are known.
+      If its parent folders would be created too, its C(parent_id) is null.
   returned: always
   type: dict
   sample:
@@ -130,6 +155,7 @@ from ansible_collections.kcjones91.box.plugins.module_utils.box_client import (
     file_to_dict,
     find_child_file,
     get_client,
+    parent_and_name,
 )
 
 
@@ -192,8 +218,22 @@ def upload_version(module, client, src, local, file_id):
 def ensure_present(module, client):
     """Make the Box file match src. Return (changed, action, file dict)."""
     src = module.params["src"]
-    parent_id = module.params["parent_id"]
-    local = local_file_summary(module, src, module.params["name"] or os.path.basename(src))
+    # Check the local file before touching Box, so a bad src never leaves new folders behind.
+    local = local_file_summary(module, src, None)
+    parent_id, local["name"], parents_created = parent_and_name(
+        module,
+        client,
+        create=module.params["parents"],
+        default_name=os.path.basename(src),
+    )
+    if parent_id is None:
+        if not parents_created:
+            module.fail_json(
+                msg="A parent folder in path %r does not exist. Set parents=true to create it."
+                % module.params["path"],
+            )
+        # Check mode, and folders along the path would be created first.
+        return True, "uploaded", dict(local, parent_id=None)
 
     existing = find_child_file(client, parent_id, local["name"])
 
@@ -203,7 +243,7 @@ def ensure_present(module, client):
         return True, "uploaded", file_to_dict(upload_new(client, src, local, parent_id))
 
     if (existing.sha_1 or "").lower() == local["sha1"]:
-        return False, "none", file_to_dict(client.files.get_file_by_id(existing.id))
+        return parents_created, "none", file_to_dict(client.files.get_file_by_id(existing.id))
 
     if module.check_mode:
         result = file_to_dict(client.files.get_file_by_id(existing.id))
@@ -220,7 +260,8 @@ def ensure_present(module, client):
 
 def ensure_absent(module, client):
     """Delete the named file if it exists. Return (changed, action, file dict)."""
-    existing = find_child_file(client, module.params["parent_id"], module.params["name"])
+    parent_id, name, dummy = parent_and_name(module, client)
+    existing = find_child_file(client, parent_id, name) if parent_id is not None else None
     if existing is None:
         return False, "none", {}
 
@@ -237,18 +278,20 @@ def main():
         src=dict(type="path"),
         name=dict(type="str"),
         parent_id=dict(type="str", default="0"),
+        path=dict(type="str"),
+        parents=dict(type="bool", default=False),
         state=dict(type="str", choices=["present", "absent"], default="present"),
     )
     module = AnsibleModule(
         argument_spec=argument_spec,
-        mutually_exclusive=BOX_AUTH_MUTUALLY_EXCLUSIVE,
-        required_if=[("state", "present", ["src"]), ("state", "absent", ["name"])],
+        mutually_exclusive=BOX_AUTH_MUTUALLY_EXCLUSIVE + [("path", "name"), ("path", "parent_id")],
+        required_if=[("state", "present", ["src"]), ("state", "absent", ["name", "path"], True)],
         supports_check_mode=True,
     )
 
     client = get_client(module)
     present = module.params["state"] == "present"
-    target = module.params["name"] or module.params["src"]
+    target = module.params["path"] or module.params["name"] or module.params["src"]
     try:
         if present:
             changed, action, file_info = ensure_present(module, client)

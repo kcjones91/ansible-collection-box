@@ -89,3 +89,33 @@ def test_sdk_error_shows_only_the_message():
     assert str(raised.value) == (
         "Box SDK error while reading folder: Developer token has expired. Please provide a new one."
     )
+
+
+@pytest.mark.parametrize(
+    "path, names",
+    [
+        ("/", []),
+        ("", []),
+        ("/Reports", ["Reports"]),
+        ("Reports/2026", ["Reports", "2026"]),
+        ("/Reports/2026/", ["Reports", "2026"]),
+        ("/Q4 report/notes.txt", ["Q4 report", "notes.txt"]),
+    ],
+)
+def test_split_box_path(path, names):
+    assert box_client.split_box_path(path) == names
+
+
+@pytest.mark.parametrize(
+    "path, message",
+    [
+        ("/a//b", "empty name"),
+        ("/a/./b", "relative paths"),
+        ("/a/../b", "relative paths"),
+        ("/a/ b", "spaces"),
+        ("/a/b ", "spaces"),
+    ],
+)
+def test_split_box_path_rejects_impossible_paths(path, message):
+    with pytest.raises(ValueError, match=message):
+        box_client.split_box_path(path)

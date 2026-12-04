@@ -23,6 +23,7 @@ try:
         BoxDeveloperTokenAuth,
         BoxSDKError,
         CCGConfig,
+        CreateFolderParent,
     )
 
     HAS_BOX_SDK = True
@@ -50,6 +51,9 @@ __all__ = [
     "get_client",
     "item_to_dict",
     "iter_folder_items",
+    "parent_and_name",
+    "resolve_folder_path",
+    "split_box_path",
 ]
 
 
@@ -238,3 +242,73 @@ def item_to_dict(item):
     """Return a JSON-friendly summary of a folder entry (file, folder or web link)."""
     item_type = getattr(item.type, "value", item.type)
     return dict(id=item.id, name=getattr(item, "name", None), type=item_type)
+
+
+def split_box_path(path):
+    """Split a Box path such as ``/Reports/2026/q4.pdf`` into its names.
+
+    Paths start at the root ``All Files`` folder; the leading slash is optional and a
+    trailing slash is ignored. ``/`` is the root itself and returns an empty list.
+
+    Raises ValueError for paths Box could never contain: empty names (``a//b``), ``.``
+    or ``..``, and names with leading or trailing spaces.
+    """
+    stripped = path.strip("/")
+    if not stripped:
+        return []
+    names = stripped.split("/")
+    for name in names:
+        if not name:
+            raise ValueError("path %r contains an empty name (a double slash)." % path)
+        if name in (".", ".."):
+            raise ValueError(
+                "path %r contains %r; relative paths are not supported." % (path, name),
+            )
+        if name != name.strip():
+            raise ValueError(
+                "path %r contains %r; Box names cannot start or end with spaces." % (path, name),
+            )
+    return names
+
+
+def resolve_folder_path(module, client, names, create=False):
+    """Walk folder names down from the root and return ``(folder_id, created)``.
+
+    ``folder_id`` is None when a folder along the way does not exist and ``create`` is
+    false, or when it would be created but the module is in check mode. ``created`` is
+    true when folders were (or in check mode, would be) created.
+    """
+    current = ROOT_FOLDER_ID
+    created = False
+    for name in names:
+        child = find_child_folder(client, current, name)
+        if child is not None:
+            current = child.id
+            continue
+        if not create:
+            return None, created
+        if module.check_mode:
+            return None, True
+        current = client.folders.create_folder(name, CreateFolderParent(id=current)).id
+        created = True
+    return current, created
+
+
+def parent_and_name(module, client, create=False, default_name=None):
+    """Return ``(parent_id, name, created)`` for modules that accept ``path``.
+
+    Without ``path``, this is just ``parent_id`` and ``name`` (or ``default_name``).
+    With ``path``, the last name is the item and the rest are resolved as folders, see
+    resolve_folder_path(). Fails the module if the path is invalid or names only the root.
+    """
+    path = module.params.get("path")
+    if path is None:
+        return module.params["parent_id"], module.params.get("name") or default_name, False
+    try:
+        names = split_box_path(path)
+    except ValueError as err:
+        module.fail_json(msg=str(err))
+    if not names:
+        module.fail_json(msg="path %r names the root folder; it must end with an item name." % path)
+    parent_id, created = resolve_folder_path(module, client, names[:-1], create=create)
+    return parent_id, names[-1], created

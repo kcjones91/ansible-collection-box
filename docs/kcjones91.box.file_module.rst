@@ -20,7 +20,8 @@ Synopsis
 - Ensures a local file is present in a Box folder with the same content, or that a file is absent.
 - Idempotent. The SHA-1 of the local file is compared with the SHA-1 Box stores, so an unchanged file is never uploaded again.
 - When the content differs, a new version of the existing Box file is uploaded, which keeps the file's ID, shared links and version history.
-- Files are matched by name under O(parent_id), without regard to case, the same way Box enforces unique names.
+- Identify the file either by O(name) under O(parent_id), or by its full O(path).
+- Files are matched by name without regard to case, the same way Box enforces unique names.
 
 
 
@@ -143,7 +144,8 @@ Parameters
                 <td>
                         <div>Name of the file in Box.</div>
                         <div>Defaults to the file name of O(src).</div>
-                        <div>Required when O(state=absent).</div>
+                        <div>Mutually exclusive with O(path).</div>
+                        <div>When O(state=absent), one of O(name) or O(path) is required.</div>
                 </td>
             </tr>
             <tr>
@@ -160,6 +162,46 @@ Parameters
                 </td>
                 <td>
                         <div>ID of the Box folder that holds the file. V(0) is the root <code>All Files</code> folder.</div>
+                        <div>Mutually exclusive with O(path).</div>
+                </td>
+            </tr>
+            <tr>
+                <td colspan="1">
+                    <div class="ansibleOptionAnchor" id="parameter-"></div>
+                    <b>parents</b>
+                    <a class="ansibleOptionLink" href="#parameter-" title="Permalink to this option"></a>
+                    <div style="font-size: small">
+                        <span style="color: purple">boolean</span>
+                    </div>
+                </td>
+                <td>
+                        <ul style="margin: 0; padding: 0"><b>Choices:</b>
+                                    <li><div style="color: blue"><b>no</b>&nbsp;&larr;</div></li>
+                                    <li>yes</li>
+                        </ul>
+                </td>
+                <td>
+                        <div>When O(state=present) and using O(path), create any missing folders along the path, like <code>mkdir -p</code>.</div>
+                        <div>Without this, a missing folder along the path is an error.</div>
+                        <div>Ignored when O(state=absent).</div>
+                </td>
+            </tr>
+            <tr>
+                <td colspan="1">
+                    <div class="ansibleOptionAnchor" id="parameter-"></div>
+                    <b>path</b>
+                    <a class="ansibleOptionLink" href="#parameter-" title="Permalink to this option"></a>
+                    <div style="font-size: small">
+                        <span style="color: purple">string</span>
+                    </div>
+                </td>
+                <td>
+                </td>
+                <td>
+                        <div>Full path of the file in Box, starting at the root <code>All Files</code> folder, for example V(/Reports/2026/q4.pdf). The leading slash is optional.</div>
+                        <div>The last name in the path is the file name, so it can differ from the name of O(src).</div>
+                        <div>Each name along the path is matched without regard to case.</div>
+                        <div>Mutually exclusive with O(name) and O(parent_id).</div>
                 </td>
             </tr>
             <tr>
@@ -254,6 +296,12 @@ Examples
         name: q4-final.pdf
         parent_id: "123456789"
 
+    - name: Upload to a path, creating the folders along the way
+      kcjones91.box.file:
+        src: /srv/reports/q4.pdf
+        path: /Reports/2026/q4.pdf
+        parents: true
+
     - name: Upload every report in a directory
       kcjones91.box.file:
         src: "{{ item }}"
@@ -310,7 +358,7 @@ Common return values are documented `here <https://docs.ansible.com/ansible/late
                 <td>
                             <div>The file after the change.</div>
                             <div>When O(state=absent), the file that was (or in check mode, would be) deleted, or an empty dict if it did not exist.</div>
-                            <div>In check mode, when the file would be uploaded, only the local name, size and SHA-1 are known.</div>
+                            <div>In check mode, when the file would be uploaded, only the local name, size and SHA-1 are known. If its parent folders would be created too, its <code>parent_id</code> is null.</div>
                     <br/>
                         <div style="font-size: smaller"><b>Sample:</b></div>
                         <div style="font-size: smaller; color: blue; word-wrap: break-word; word-break: break-all;">{&#x27;id&#x27;: &#x27;987654321&#x27;, &#x27;name&#x27;: &#x27;q4.pdf&#x27;, &#x27;parent_id&#x27;: &#x27;123456789&#x27;, &#x27;size&#x27;: 482133, &#x27;sha1&#x27;: &#x27;85136c79cbf9fe36bb9d05d0639c70c265c18d37&#x27;, &#x27;version_id&#x27;: &#x27;1122334455&#x27;, &#x27;modified_at&#x27;: &#x27;2026-12-02T18:00:00-08:00&#x27;}</div>
