@@ -5,7 +5,7 @@
 kcjones91.box.file
 ******************
 
-**Upload, update or delete a file in Box**
+**Upload, update, rename, move or delete a file in Box**
 
 
 Version added: 0.1.0
@@ -151,6 +151,55 @@ Parameters
             <tr>
                 <td colspan="1">
                     <div class="ansibleOptionAnchor" id="parameter-"></div>
+                    <b>new_name</b>
+                    <a class="ansibleOptionLink" href="#parameter-" title="Permalink to this option"></a>
+                    <div style="font-size: small">
+                        <span style="color: purple">string</span>
+                    </div>
+                </td>
+                <td>
+                </td>
+                <td>
+                        <div>Rename the file to this name.</div>
+                        <div>Setting O(new_name), O(new_parent_id) or O(new_parent_path) renames or moves the existing Box file instead of uploading. If the file is already at the destination and no longer at its current location, nothing changes, so the task can run repeatedly.</div>
+                        <div>Only valid with O(state=present).</div>
+                </td>
+            </tr>
+            <tr>
+                <td colspan="1">
+                    <div class="ansibleOptionAnchor" id="parameter-"></div>
+                    <b>new_parent_id</b>
+                    <a class="ansibleOptionLink" href="#parameter-" title="Permalink to this option"></a>
+                    <div style="font-size: small">
+                        <span style="color: purple">string</span>
+                    </div>
+                </td>
+                <td>
+                </td>
+                <td>
+                        <div>Move the file into the folder with this ID.</div>
+                        <div>Mutually exclusive with O(new_parent_path). See O(new_name).</div>
+                </td>
+            </tr>
+            <tr>
+                <td colspan="1">
+                    <div class="ansibleOptionAnchor" id="parameter-"></div>
+                    <b>new_parent_path</b>
+                    <a class="ansibleOptionLink" href="#parameter-" title="Permalink to this option"></a>
+                    <div style="font-size: small">
+                        <span style="color: purple">string</span>
+                    </div>
+                </td>
+                <td>
+                </td>
+                <td>
+                        <div>Move the file into the folder at this path, for example V(/Archive/2025).</div>
+                        <div>Mutually exclusive with O(new_parent_id). See O(new_name).</div>
+                </td>
+            </tr>
+            <tr>
+                <td colspan="1">
+                    <div class="ansibleOptionAnchor" id="parameter-"></div>
                     <b>parent_id</b>
                     <a class="ansibleOptionLink" href="#parameter-" title="Permalink to this option"></a>
                     <div style="font-size: small">
@@ -181,8 +230,8 @@ Parameters
                         </ul>
                 </td>
                 <td>
-                        <div>When O(state=present) and using O(path), create any missing folders along the path, like <code>mkdir -p</code>.</div>
-                        <div>Without this, a missing folder along the path is an error.</div>
+                        <div>When O(state=present), create any missing folders along O(path) or O(new_parent_path), like <code>mkdir -p</code>.</div>
+                        <div>Without this, a missing folder along either path is an error.</div>
                         <div>Ignored when O(state=absent).</div>
                 </td>
             </tr>
@@ -217,7 +266,8 @@ Parameters
                 </td>
                 <td>
                         <div>Path to the local file to upload, on the host where the module runs.</div>
-                        <div>Required when O(state=present).</div>
+                        <div>Required when O(state=present), unless renaming or moving with O(new_name), O(new_parent_id) or O(new_parent_path).</div>
+                        <div>Mutually exclusive with O(new_name), O(new_parent_id) and O(new_parent_path).</div>
                 </td>
             </tr>
             <tr>
@@ -307,6 +357,17 @@ Examples
         src: "{{ item }}"
         parent_id: "123456789"
       loop: "{{ query('ansible.builtin.fileglob', '/srv/reports/*.pdf') }}"
+
+    - name: Rename a file
+      kcjones91.box.file:
+        path: /Reports/2026/draft.pdf
+        new_name: q4-final.pdf
+
+    - name: Move a file into an archive folder
+      kcjones91.box.file:
+        path: /Reports/2026/q3.pdf
+        new_parent_path: /Archive/2026
+        parents: true
 
     - name: Delete a file
       kcjones91.box.file:

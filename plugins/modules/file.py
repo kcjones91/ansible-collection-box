@@ -12,7 +12,7 @@ __metaclass__ = type
 
 DOCUMENTATION = r"""
 module: file
-short_description: Upload, update or delete a file in Box
+short_description: Upload, update, rename, move or delete a file in Box
 version_added: "0.1.0"
 description:
   - Ensures a local file is present in a Box folder with the same content, or that a file is absent.
@@ -28,7 +28,9 @@ options:
   src:
     description:
       - Path to the local file to upload, on the host where the module runs.
-      - Required when O(state=present).
+      - Required when O(state=present), unless renaming or moving with O(new_name),
+        O(new_parent_id) or O(new_parent_path).
+      - Mutually exclusive with O(new_name), O(new_parent_id) and O(new_parent_path).
     type: path
   name:
     description:
@@ -53,12 +55,30 @@ options:
     type: str
   parents:
     description:
-      - When O(state=present) and using O(path), create any missing folders along the path,
+      - When O(state=present), create any missing folders along O(path) or O(new_parent_path),
         like C(mkdir -p).
-      - Without this, a missing folder along the path is an error.
+      - Without this, a missing folder along either path is an error.
       - Ignored when O(state=absent).
     type: bool
     default: false
+  new_name:
+    description:
+      - Rename the file to this name.
+      - Setting O(new_name), O(new_parent_id) or O(new_parent_path) renames or moves the existing
+        Box file instead of uploading. If the file is already at the destination and no longer at
+        its current location, nothing changes, so the task can run repeatedly.
+      - Only valid with O(state=present).
+    type: str
+  new_parent_id:
+    description:
+      - Move the file into the folder with this ID.
+      - Mutually exclusive with O(new_parent_path). See O(new_name).
+    type: str
+  new_parent_path:
+    description:
+      - Move the file into the folder at this path, for example V(/Archive/2025).
+      - Mutually exclusive with O(new_parent_id). See O(new_name).
+    type: str
   state:
     description:
       - V(present) uploads the file if it is missing, or uploads a new version if its content
@@ -110,6 +130,17 @@ EXAMPLES = r"""
     parent_id: "123456789"
   loop: "{{ query('ansible.builtin.fileglob', '/srv/reports/*.pdf') }}"
 
+- name: Rename a file
+  kcjones91.box.file:
+    path: /Reports/2026/draft.pdf
+    new_name: q4-final.pdf
+
+- name: Move a file into an archive folder
+  kcjones91.box.file:
+    path: /Reports/2026/q3.pdf
+    new_parent_path: /Archive/2026
+    parents: true
+
 - name: Delete a file
   kcjones91.box.file:
     name: q3-draft.pdf
@@ -139,7 +170,7 @@ action:
   description: What the module did, or in check mode would do.
   returned: always
   type: str
-  choices: [uploaded, new_version, deleted, none]
+  choices: [uploaded, new_version, moved, deleted, none]
   sample: new_version
 """
 
@@ -149,18 +180,23 @@ from ansible.module_utils.basic import AnsibleModule
 
 from ansible_collections.kcjones91.box.plugins.module_utils.box_client import (
     BOX_AUTH_MUTUALLY_EXCLUSIVE,
+    MOVE_MUTUALLY_EXCLUSIVE,
     BoxSDKError,
     box_auth_argument_spec,
     fail_from_box_error,
     file_to_dict,
     find_child_file,
     get_client,
+    move_argument_spec,
     parent_and_name,
+    plan_move,
+    wants_move,
 )
 
 
 try:
     from box_sdk_gen import (
+        UpdateFileByIdParent,
         UploadFileAttributes,
         UploadFileAttributesParentField,
         UploadFileVersionAttributes,
@@ -258,6 +294,28 @@ def ensure_present(module, client):
     )
 
 
+def ensure_moved(module, client):
+    """Rename or move the Box file. Return (changed, action, file dict)."""
+    source_parent_id, source_name, dummy = parent_and_name(module, client)
+    label = "file %r" % (module.params["path"] or source_name)
+    plan = plan_move(module, client, find_child_file, source_parent_id, source_name, label)
+
+    if not plan["move"]:
+        result = file_to_dict(client.files.get_file_by_id(plan["target"].id))
+        return plan["created"], "none", result
+
+    source = plan["source"]
+    if module.check_mode:
+        result = file_to_dict(client.files.get_file_by_id(source.id))
+        result.update(name=plan["name"], parent_id=plan["parent_id"])
+        return True, "moved", result
+
+    changes = dict(name=plan["name"] if source.name != plan["name"] else None)
+    if plan["parent_id"] != source_parent_id:
+        changes["parent"] = UpdateFileByIdParent(id=plan["parent_id"])
+    return True, "moved", file_to_dict(client.files.update_file_by_id(source.id, **changes))
+
+
 def ensure_absent(module, client):
     """Delete the named file if it exists. Return (changed, action, file dict)."""
     parent_id, name, dummy = parent_and_name(module, client)
@@ -282,27 +340,45 @@ def main():
         parents=dict(type="bool", default=False),
         state=dict(type="str", choices=["present", "absent"], default="present"),
     )
+    argument_spec.update(move_argument_spec())
     module = AnsibleModule(
         argument_spec=argument_spec,
-        mutually_exclusive=BOX_AUTH_MUTUALLY_EXCLUSIVE + [("path", "name"), ("path", "parent_id")],
-        required_if=[("state", "present", ["src"]), ("state", "absent", ["name", "path"], True)],
+        mutually_exclusive=BOX_AUTH_MUTUALLY_EXCLUSIVE
+        + MOVE_MUTUALLY_EXCLUSIVE
+        + [
+            ("path", "name"),
+            ("path", "parent_id"),
+            ("src", "new_name"),
+            ("src", "new_parent_id"),
+            ("src", "new_parent_path"),
+        ],
+        required_if=[("state", "absent", ["name", "path"], True)],
         supports_check_mode=True,
     )
+    moving = wants_move(module)
+    present = module.params["state"] == "present"
+    if moving and not present:
+        module.fail_json(msg="new_name, new_parent_id and new_parent_path require state=present.")
+    if moving and not (module.params["name"] or module.params["path"]):
+        module.fail_json(msg="Renaming or moving needs the file's current name or path.")
+    if present and not moving and not module.params["src"]:
+        module.fail_json(
+            msg="state is present but src is missing. Set src to upload, or new_name, "
+            "new_parent_id or new_parent_path to rename or move.",
+        )
 
     client = get_client(module)
-    present = module.params["state"] == "present"
     target = module.params["path"] or module.params["name"] or module.params["src"]
+    verb = "moving" if moving else "uploading" if present else "deleting"
     try:
-        if present:
+        if moving:
+            changed, action, file_info = ensure_moved(module, client)
+        elif present:
             changed, action, file_info = ensure_present(module, client)
         else:
             changed, action, file_info = ensure_absent(module, client)
     except BoxSDKError as err:
-        fail_from_box_error(
-            module,
-            err,
-            "%s file %r" % ("uploading" if present else "deleting", target),
-        )
+        fail_from_box_error(module, err, "%s file %r" % (verb, target))
 
     module.exit_json(changed=changed, action=action, file=file_info)
 

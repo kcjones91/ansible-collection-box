@@ -15,7 +15,7 @@ module: folder
 short_description: Create, update or delete a Box folder
 version_added: "0.1.0"
 description:
-  - Ensures a folder exists, or does not exist, in Box.
+  - Ensures a folder exists, or does not exist, in Box. Can also rename or move a folder.
   - Identify the folder either by O(name) under O(parent_id), or by its full O(path).
   - Idempotent. Folders are matched by name without regard to case, the same way Box enforces
     unique names.
@@ -42,12 +42,30 @@ options:
     type: str
   parents:
     description:
-      - When O(state=present) and using O(path), create any missing folders along the path,
+      - When O(state=present), create any missing folders along O(path) or O(new_parent_path),
         like C(mkdir -p).
-      - Without this, a missing folder along the path is an error.
+      - Without this, a missing folder along either path is an error.
       - Ignored when O(state=absent); a folder whose parent does not exist is already absent.
     type: bool
     default: false
+  new_name:
+    description:
+      - Rename the folder to this name.
+      - Setting O(new_name), O(new_parent_id) or O(new_parent_path) renames or moves the existing
+        folder instead of creating one. If the folder is already at the destination and no
+        longer at its current location, nothing changes, so the task can run repeatedly.
+      - Only valid with O(state=present).
+    type: str
+  new_parent_id:
+    description:
+      - Move the folder into the folder with this ID.
+      - Mutually exclusive with O(new_parent_path). See O(new_name).
+    type: str
+  new_parent_path:
+    description:
+      - Move the folder into the folder at this path, for example V(/Archive/2025).
+      - Mutually exclusive with O(new_parent_id). See O(new_name).
+    type: str
   description:
     description:
       - Description of the folder.
@@ -94,6 +112,17 @@ EXAMPLES = r"""
     path: /Reports/2026
     parents: true
 
+- name: Rename a folder in place
+  kcjones91.box.folder:
+    path: /Reports/Drafts
+    new_name: Final
+
+- name: Move a folder into an archive, creating the archive if needed
+  kcjones91.box.folder:
+    path: /Reports/2025
+    new_parent_path: /Archive
+    parents: true
+
 - name: Remove a scratch folder and everything in it
   kcjones91.box.folder:
     name: scratch
@@ -115,7 +144,7 @@ EXAMPLES = r"""
 RETURN = r"""
 folder:
   description:
-    - The folder after the change.
+    - The folder after the change, including after a rename or move.
     - When O(state=absent), the folder that was (or in check mode, would be) deleted,
       or an empty dict if it did not exist.
     - In check mode, when the folder would be created, only its name, parent and description
@@ -136,18 +165,22 @@ from ansible.module_utils.basic import AnsibleModule
 
 from ansible_collections.kcjones91.box.plugins.module_utils.box_client import (
     BOX_AUTH_MUTUALLY_EXCLUSIVE,
+    MOVE_MUTUALLY_EXCLUSIVE,
     BoxSDKError,
     box_auth_argument_spec,
     fail_from_box_error,
     find_child_folder,
     folder_to_dict,
     get_client,
+    move_argument_spec,
     parent_and_name,
+    plan_move,
+    wants_move,
 )
 
 
 try:
-    from box_sdk_gen import CreateFolderParent
+    from box_sdk_gen import CreateFolderParent, UpdateFolderByIdParent
 except ImportError:
     pass  # reported by get_client()
 
@@ -197,6 +230,41 @@ def ensure_present(module, client):
     return parents_created, folder_to_dict(folder)
 
 
+def ensure_moved(module, client):
+    """Rename or move the folder. Return (changed, folder dict)."""
+    source_parent_id, source_name, dummy = parent_and_name(module, client)
+    label = "folder %r" % (module.params["path"] or source_name)
+    plan = plan_move(module, client, find_child_folder, source_parent_id, source_name, label)
+    wanted_description = module.params["description"]
+
+    if not plan["move"]:
+        folder = client.folders.get_folder_by_id(plan["target"].id)
+        if wanted_description is not None and (folder.description or "") != wanted_description:
+            if module.check_mode:
+                result = folder_to_dict(folder)
+                result["description"] = wanted_description
+                return True, result
+            folder = client.folders.update_folder_by_id(folder.id, description=wanted_description)
+            return True, folder_to_dict(folder)
+        return plan["created"], folder_to_dict(folder)
+
+    source = plan["source"]
+    if module.check_mode:
+        result = folder_to_dict(client.folders.get_folder_by_id(source.id))
+        result.update(name=plan["name"], parent_id=plan["parent_id"])
+        if wanted_description is not None:
+            result["description"] = wanted_description
+        return True, result
+
+    changes = dict(name=plan["name"] if source.name != plan["name"] else None)
+    if plan["parent_id"] != source_parent_id:
+        changes["parent"] = UpdateFolderByIdParent(id=plan["parent_id"])
+    if wanted_description is not None:
+        changes["description"] = wanted_description
+    folder = client.folders.update_folder_by_id(source.id, **changes)
+    return True, folder_to_dict(folder)
+
+
 def ensure_absent(module, client):
     """Delete the folder if it exists. Return (changed, folder dict)."""
     parent_id, name, dummy = parent_and_name(module, client)
@@ -227,20 +295,28 @@ def main():
         state=dict(type="str", choices=["present", "absent"], default="present"),
         recursive=dict(type="bool", default=False),
     )
+    argument_spec.update(move_argument_spec())
     module = AnsibleModule(
         argument_spec=argument_spec,
-        mutually_exclusive=BOX_AUTH_MUTUALLY_EXCLUSIVE + [("path", "name"), ("path", "parent_id")],
+        mutually_exclusive=BOX_AUTH_MUTUALLY_EXCLUSIVE
+        + MOVE_MUTUALLY_EXCLUSIVE
+        + [("path", "name"), ("path", "parent_id")],
         required_one_of=[("name", "path")],
         supports_check_mode=True,
     )
+    moving = wants_move(module)
+    if moving and module.params["state"] != "present":
+        module.fail_json(msg="new_name, new_parent_id and new_parent_path require state=present.")
 
     client = get_client(module)
     action = "%s folder %r" % (
-        "ensuring" if module.params["state"] == "present" else "removing",
+        "moving" if moving else "ensuring" if module.params["state"] == "present" else "removing",
         module.params["path"] or module.params["name"],
     )
     try:
-        if module.params["state"] == "present":
+        if moving:
+            changed, folder = ensure_moved(module, client)
+        elif module.params["state"] == "present":
             changed, folder = ensure_present(module, client)
         else:
             changed, folder = ensure_absent(module, client)

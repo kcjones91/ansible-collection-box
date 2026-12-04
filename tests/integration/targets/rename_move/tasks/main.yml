@@ -1,0 +1,151 @@
+---
+- name: Test renaming and moving folders and files
+  module_defaults:
+    group/kcjones91.box.box:
+      developer_token: "{{ box_developer_token | default(omit) }}"
+      client_id: "{{ box_client_id | default(omit) }}"
+      client_secret: "{{ box_client_secret | default(omit) }}"
+      enterprise_id: "{{ box_enterprise_id | default(omit) }}"
+  block:
+    - name: Pick a unique root folder for this run
+      ansible.builtin.set_fact:
+        test_root: "ansible-test-move-{{ 999999999 | random }}"
+
+    - name: Create a local scratch directory
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: box
+      register: scratch
+
+    - name: Write a local file
+      ansible.builtin.copy:
+        content: "move test\n"
+        dest: "{{ scratch.path }}/draft.txt"
+        mode: "0644"
+
+    - name: Create the starting folders
+      kcjones91.box.folder:
+        path: "/{{ test_root }}/{{ item }}"
+        parents: true
+      loop: [Reports/Drafts, Reports/2025, Taken]
+
+    - name: Upload a file
+      kcjones91.box.file:
+        src: "{{ scratch.path }}/draft.txt"
+        path: "/{{ test_root }}/Reports/draft.txt"
+      register: uploaded
+
+    # ---- folder rename --------------------------------------------------
+    - name: Rename a folder (check mode)
+      kcjones91.box.folder:
+        path: "/{{ test_root }}/Reports/Drafts"
+        new_name: Final
+      check_mode: true
+      register: rename_check
+
+    - name: Rename a folder
+      kcjones91.box.folder:
+        path: "/{{ test_root }}/Reports/Drafts"
+        new_name: Final
+      register: renamed
+
+    - name: Rename it again
+      kcjones91.box.folder:
+        path: "/{{ test_root }}/Reports/Drafts"
+        new_name: Final
+      register: renamed_again
+
+    - name: Assert folder rename is idempotent and check mode is honored
+      ansible.builtin.assert:
+        that:
+          - rename_check is changed
+          - renamed is changed
+          - renamed.folder.name == "Final"
+          - renamed_again is not changed
+          - renamed_again.folder.id == renamed.folder.id
+
+    # ---- folder move ----------------------------------------------------
+    - name: Move a folder into a new archive
+      kcjones91.box.folder:
+        path: "/{{ test_root }}/Reports/2025"
+        new_parent_path: "/{{ test_root }}/Archive/Old"
+        parents: true
+      register: moved
+
+    - name: Move it again
+      kcjones91.box.folder:
+        path: "/{{ test_root }}/Reports/2025"
+        new_parent_path: "/{{ test_root }}/Archive/Old"
+      register: moved_again
+
+    - name: Read the moved folder at its new path
+      kcjones91.box.folder_info:
+        path: "/{{ test_root }}/Archive/Old/2025"
+        list_items: false
+      register: moved_info
+
+    - name: Move a folder onto an existing name
+      kcjones91.box.folder:
+        path: "/{{ test_root }}/Reports/Final"
+        new_parent_path: "/{{ test_root }}"
+        new_name: Taken
+      register: conflict
+      ignore_errors: true
+
+    - name: Assert folder move works
+      ansible.builtin.assert:
+        that:
+          - moved is changed
+          - moved_again is not changed
+          - moved_info.exists
+          - moved_info.folder.id == moved.folder.id
+          - conflict is failed
+          - "'already exists at the destination' in conflict.msg"
+
+    # ---- file rename and move -------------------------------------------
+    - name: Rename and move a file in one task
+      kcjones91.box.file:
+        path: "/{{ test_root }}/Reports/draft.txt"
+        new_name: final.txt
+        new_parent_path: "/{{ test_root }}/Archive"
+      register: file_moved
+
+    - name: Rename and move it again
+      kcjones91.box.file:
+        path: "/{{ test_root }}/Reports/draft.txt"
+        new_name: final.txt
+        new_parent_path: "/{{ test_root }}/Archive"
+      register: file_moved_again
+
+    - name: Read the file at its new path
+      kcjones91.box.file_info:
+        path: "/{{ test_root }}/Archive/final.txt"
+      register: file_info
+
+    - name: Assert file rename and move work
+      ansible.builtin.assert:
+        that:
+          - file_moved is changed
+          - file_moved.action == "moved"
+          - file_moved.file.id == uploaded.file.id
+          - file_moved.file.name == "final.txt"
+          - file_moved_again is not changed
+          - file_moved_again.action == "none"
+          - file_info.exists
+          - file_info.file.id == uploaded.file.id
+
+  always:
+    - name: Clean up the Box folders
+      kcjones91.box.folder:
+        path: "/{{ test_root }}"
+        state: absent
+        recursive: true
+      when: test_root is defined
+      register: cleanup
+      ignore_errors: true # best effort: never mask the real test failure
+
+    - name: Clean up the local scratch directory
+      ansible.builtin.file:
+        path: "{{ scratch.path }}"
+        state: absent
+      when: scratch.path is defined
