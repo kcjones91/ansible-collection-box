@@ -1,0 +1,4 @@
+---
+trivial:
+  - file - link to the new file_info module from the module documentation.
+  - Add file_info to the box action group, with unit and integration tests.

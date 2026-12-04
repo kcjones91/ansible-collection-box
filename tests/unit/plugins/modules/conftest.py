@@ -49,7 +49,7 @@ def page(entries, next_marker=None):
 def client(monkeypatch):
     """A mocked BoxClient injected into both modules."""
     mock = MagicMock()
-    for mod in ("file", "folder", "folder_info"):
+    for mod in ("file", "file_info", "folder", "folder_info"):
         monkeypatch.setattr(
             "ansible_collections.kcjones91.box.plugins.modules.%s.get_client" % mod,
             lambda module: mock,
