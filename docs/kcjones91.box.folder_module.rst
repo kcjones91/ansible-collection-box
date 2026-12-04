@@ -17,7 +17,7 @@ Version added: 0.1.0
 
 Synopsis
 --------
-- Ensures a folder exists, or does not exist, in Box.
+- Ensures a folder exists, or does not exist, in Box. Can also rename or move a folder.
 - Identify the folder either by O(name) under O(parent_id), or by its full O(path).
 - Idempotent. Folders are matched by name without regard to case, the same way Box enforces unique names.
 
@@ -163,6 +163,55 @@ Parameters
             <tr>
                 <td colspan="1">
                     <div class="ansibleOptionAnchor" id="parameter-"></div>
+                    <b>new_name</b>
+                    <a class="ansibleOptionLink" href="#parameter-" title="Permalink to this option"></a>
+                    <div style="font-size: small">
+                        <span style="color: purple">string</span>
+                    </div>
+                </td>
+                <td>
+                </td>
+                <td>
+                        <div>Rename the folder to this name.</div>
+                        <div>Setting O(new_name), O(new_parent_id) or O(new_parent_path) renames or moves the existing folder instead of creating one. If the folder is already at the destination and no longer at its current location, nothing changes, so the task can run repeatedly.</div>
+                        <div>Only valid with O(state=present).</div>
+                </td>
+            </tr>
+            <tr>
+                <td colspan="1">
+                    <div class="ansibleOptionAnchor" id="parameter-"></div>
+                    <b>new_parent_id</b>
+                    <a class="ansibleOptionLink" href="#parameter-" title="Permalink to this option"></a>
+                    <div style="font-size: small">
+                        <span style="color: purple">string</span>
+                    </div>
+                </td>
+                <td>
+                </td>
+                <td>
+                        <div>Move the folder into the folder with this ID.</div>
+                        <div>Mutually exclusive with O(new_parent_path). See O(new_name).</div>
+                </td>
+            </tr>
+            <tr>
+                <td colspan="1">
+                    <div class="ansibleOptionAnchor" id="parameter-"></div>
+                    <b>new_parent_path</b>
+                    <a class="ansibleOptionLink" href="#parameter-" title="Permalink to this option"></a>
+                    <div style="font-size: small">
+                        <span style="color: purple">string</span>
+                    </div>
+                </td>
+                <td>
+                </td>
+                <td>
+                        <div>Move the folder into the folder at this path, for example V(/Archive/2025).</div>
+                        <div>Mutually exclusive with O(new_parent_id). See O(new_name).</div>
+                </td>
+            </tr>
+            <tr>
+                <td colspan="1">
+                    <div class="ansibleOptionAnchor" id="parameter-"></div>
                     <b>parent_id</b>
                     <a class="ansibleOptionLink" href="#parameter-" title="Permalink to this option"></a>
                     <div style="font-size: small">
@@ -193,8 +242,8 @@ Parameters
                         </ul>
                 </td>
                 <td>
-                        <div>When O(state=present) and using O(path), create any missing folders along the path, like <code>mkdir -p</code>.</div>
-                        <div>Without this, a missing folder along the path is an error.</div>
+                        <div>When O(state=present), create any missing folders along O(path) or O(new_parent_path), like <code>mkdir -p</code>.</div>
+                        <div>Without this, a missing folder along either path is an error.</div>
                         <div>Ignored when O(state=absent); a folder whose parent does not exist is already absent.</div>
                 </td>
             </tr>
@@ -305,6 +354,17 @@ Examples
         path: /Reports/2026
         parents: true
 
+    - name: Rename a folder in place
+      kcjones91.box.folder:
+        path: /Reports/Drafts
+        new_name: Final
+
+    - name: Move a folder into an archive, creating the archive if needed
+      kcjones91.box.folder:
+        path: /Reports/2025
+        new_parent_path: /Archive
+        parents: true
+
     - name: Remove a scratch folder and everything in it
       kcjones91.box.folder:
         name: scratch
@@ -347,7 +407,7 @@ Common return values are documented `here <https://docs.ansible.com/ansible/late
                 </td>
                 <td>always</td>
                 <td>
-                            <div>The folder after the change.</div>
+                            <div>The folder after the change, including after a rename or move.</div>
                             <div>When O(state=absent), the folder that was (or in check mode, would be) deleted, or an empty dict if it did not exist.</div>
                             <div>In check mode, when the folder would be created, only its name, parent and description are known. If its parent folders would be created too, its <code>parent_id</code> is null.</div>
                     <br/>

@@ -37,6 +37,7 @@ PAGE_SIZE = 1000
 
 __all__ = [
     "BOX_AUTH_MUTUALLY_EXCLUSIVE",
+    "MOVE_MUTUALLY_EXCLUSIVE",
     "BoxAPIError",
     "BoxSDKError",
     "HAS_BOX_SDK",
@@ -51,6 +52,10 @@ __all__ = [
     "get_client",
     "item_to_dict",
     "iter_folder_items",
+    "move_argument_spec",
+    "move_target",
+    "plan_move",
+    "wants_move",
     "parent_and_name",
     "resolve_folder_path",
     "split_box_path",
@@ -312,3 +317,106 @@ def parent_and_name(module, client, create=False, default_name=None):
         module.fail_json(msg="path %r names the root folder; it must end with an item name." % path)
     parent_id, created = resolve_folder_path(module, client, names[:-1], create=create)
     return parent_id, names[-1], created
+
+
+def move_argument_spec():
+    """Return the options that rename or move an existing folder or file."""
+    return dict(
+        new_name=dict(type="str"),
+        new_parent_id=dict(type="str"),
+        new_parent_path=dict(type="str"),
+    )
+
+
+MOVE_MUTUALLY_EXCLUSIVE = [("new_parent_id", "new_parent_path")]
+
+
+def wants_move(module):
+    """Return True when the task asks to rename or move the item."""
+    params = module.params
+    return any(params.get(k) is not None for k in move_argument_spec())
+
+
+def move_target(module, client, source_parent_id, source_name):
+    """Return ``(parent_id, name, created)`` for where a moved item should end up.
+
+    The name defaults to the current name and the parent to the current parent, so
+    ``new_name`` alone renames in place. ``new_parent_path`` is resolved like ``path``,
+    creating missing folders when ``parents`` is true; see resolve_folder_path().
+    """
+    params = module.params
+    name = params.get("new_name") or source_name
+    if params.get("new_parent_path") is not None:
+        try:
+            names = split_box_path(params["new_parent_path"])
+        except ValueError as err:
+            module.fail_json(msg=str(err))
+        parent_id, created = resolve_folder_path(
+            module,
+            client,
+            names,
+            create=params.get("parents", False),
+        )
+        return parent_id, name, created
+    return params.get("new_parent_id") or source_parent_id, name, False
+
+
+def plan_move(module, client, find, source_parent_id, source_name, label):
+    """Decide what renaming or moving an item should do, failing when it cannot be done.
+
+    ``find(client, parent_id, name)`` looks the item up (find_child_folder or find_child_file).
+    Returns a dict with:
+
+    - ``move``: true when the item must be renamed or moved.
+    - ``source``: the item where it is now, or None if it is already gone from there.
+    - ``target``: the item already at the destination, or None.
+    - ``parent_id`` and ``name``: the destination. ``parent_id`` is None only in check mode,
+      when the destination folders would be created first.
+    - ``created``: whether destination folders were (or would be) created.
+
+    Running the same task twice is safe: when the item is no longer at the source but is at
+    the destination, nothing needs to change.
+    """
+    source = None
+    if source_parent_id is not None:
+        source = find(client, source_parent_id, source_name)
+    parent_id, name, created = move_target(module, client, source_parent_id, source_name)
+    plan = dict(
+        move=False,
+        source=source,
+        target=None,
+        parent_id=parent_id,
+        name=name,
+        created=created,
+    )
+
+    if parent_id is None:
+        if not created:
+            module.fail_json(
+                msg="Cannot move %s: the destination folder %r does not exist. Set parents=true "
+                "to create it." % (label, module.params.get("new_parent_path")),
+            )
+        if source is None:
+            module.fail_json(msg="Cannot move %s: it does not exist." % label)
+        plan["move"] = True
+        return plan
+
+    target = find(client, parent_id, name)
+    plan["target"] = target
+    if source is None:
+        if target is None:
+            module.fail_json(
+                msg="Cannot move %s: it does not exist, and nothing named %r is at the "
+                "destination." % (label, name),
+            )
+        return plan  # already moved
+    if target is None:
+        plan["move"] = True
+    elif target.id == source.id:
+        plan["move"] = source.name != name  # a rename that only changes letter case
+    else:
+        module.fail_json(
+            msg="Cannot move %s: something named %r already exists at the destination."
+            % (label, name),
+        )
+    return plan

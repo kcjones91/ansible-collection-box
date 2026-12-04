@@ -1,0 +1,6 @@
+---
+minor_changes:
+  - folder - add the ``new_name``, ``new_parent_id`` and ``new_parent_path`` options to rename or
+    move an existing folder. Running the task again after the move is a no-op.
+  - file - add the ``new_name``, ``new_parent_id`` and ``new_parent_path`` options to rename or
+    move an existing file without uploading. Running the task again after the move is a no-op.
