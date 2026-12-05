@@ -26,7 +26,7 @@ Requirements
 ------------
 The below requirements are needed on the host that executes this module.
 
-- box-sdk-gen >= 1.0.0
+- boxsdk >= 10.0.0
 
 
 Parameters

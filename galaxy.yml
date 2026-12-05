@@ -10,7 +10,7 @@ readme: README.md
 authors:
   - Kyle Jones (@kcjones91)
 
-description: Manage Box folders and files with Ansible, built on the official Box Python SDK (box-sdk-gen).
+description: Manage Box folders and files with Ansible, built on the official Box Python SDK (boxsdk).
 license_file: LICENSE
 
 tags: ["box", "cloud", "storage", "files"]
