@@ -89,7 +89,7 @@ def get_client(module):
     """Build an authenticated BoxClient from module params, or fail the module."""
     if not HAS_BOX_SDK:
         module.fail_json(
-            msg=missing_required_lib("box-sdk-gen"),
+            msg=missing_required_lib("boxsdk>=10"),
             exception=BOX_SDK_IMPORT_ERROR,
         )
 

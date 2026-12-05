@@ -52,7 +52,7 @@ options:
       - If not set, the value of the E(BOX_USER_ID) environment variable is used.
     type: str
 requirements:
-  - box-sdk-gen >= 1.0.0
+  - boxsdk >= 10.0.0
 notes:
   - All modules in this collection belong to the C(kcjones91.box.box) action group,
     so authentication can be set once with C(module_defaults).

@@ -1,0 +1,6 @@
+---
+minor_changes:
+  - Require the ``boxsdk`` Python package, version 10 or later, instead of ``box-sdk-gen``, which Box
+    has deprecated and no longer maintains. ``boxsdk`` v10 provides the same ``box_sdk_gen`` module,
+    so no playbook changes are needed. Uninstall ``box-sdk-gen`` before installing ``boxsdk``
+    (https://github.com/kcjones91/ansible-collection-box/issues/5).

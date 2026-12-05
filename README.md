@@ -4,7 +4,7 @@
 [![Integration](https://github.com/kcjones91/ansible-collection-box/actions/workflows/integration.yml/badge.svg)](https://github.com/kcjones91/ansible-collection-box/actions/workflows/integration.yml)
 
 An Ansible collection for managing [Box](https://www.box.com) content, built on Box's official
-Python SDK ([`box-sdk-gen`](https://github.com/box/box-python-sdk-gen)).
+Python SDK ([`boxsdk`](https://github.com/box/box-python-sdk) v10 or later).
 
 Every module is idempotent (files are compared by SHA-1, so unchanged files are never re-uploaded), supports check mode, and shares one authentication model, so a play
 can configure credentials once with `module_defaults`.
@@ -36,10 +36,19 @@ A collection may contain metadata that identifies these versions.
 PEP440 is the schema used to describe the versions of Ansible.
 <!--end requires_ansible-->
 
-- Python package `box-sdk-gen` on the host that runs the modules (usually `localhost`):
+- Python package `boxsdk` v10 or later on the host that runs the modules (usually `localhost`):
 
   ```bash
-  pip install box-sdk-gen
+  pip install "boxsdk>=10"
+  ```
+
+  Box has deprecated `box-sdk-gen`, the package earlier versions of this collection used. Both
+  packages install the same `box_sdk_gen` module, so remove the old one before installing the new
+  one; uninstalling it afterwards would delete files `boxsdk` needs:
+
+  ```bash
+  pip uninstall box-sdk-gen
+  pip install "boxsdk>=10"
   ```
 
 ## Installation
@@ -103,7 +112,7 @@ path, which `ansible-test` requires:
 mkdir -p ~/src/ansible_collections/kcjones91
 git clone https://github.com/kcjones91/ansible-collection-box.git ~/src/ansible_collections/kcjones91/box
 cd ~/src/ansible_collections/kcjones91/box
-pip install ansible-core box-sdk-gen pytest pytest-xdist
+pip install ansible-core "boxsdk>=10" pytest pytest-xdist
 
 ansible-test sanity --python 3.13 --requirements    # docs, lint, import checks
 ansible-test units --python 3.13 --requirements     # mocked-SDK unit tests
