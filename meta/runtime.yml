@@ -6,3 +6,4 @@ action_groups:
     - file_info
     - folder
     - folder_info
+    - shared_link
