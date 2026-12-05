@@ -47,9 +47,9 @@ def page(entries, next_marker=None):
 
 @pytest.fixture
 def client(monkeypatch):
-    """A mocked BoxClient injected into both modules."""
+    """A mocked BoxClient injected into every module."""
     mock = MagicMock()
-    for mod in ("file", "file_info", "folder", "folder_info"):
+    for mod in ("file", "file_info", "folder", "folder_info", "shared_link"):
         monkeypatch.setattr(
             "ansible_collections.kcjones91.box.plugins.modules.%s.get_client" % mod,
             lambda module: mock,
