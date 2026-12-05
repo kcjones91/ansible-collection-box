@@ -19,6 +19,7 @@ Name | Description
 [kcjones91.box.file_info](https://github.com/kcjones91/ansible-collection-box/blob/main/docs/kcjones91.box.file_info_module.rst)|Get details of a file in Box
 [kcjones91.box.folder](https://github.com/kcjones91/ansible-collection-box/blob/main/docs/kcjones91.box.folder_module.rst)|Create, update or delete a Box folder
 [kcjones91.box.folder_info](https://github.com/kcjones91/ansible-collection-box/blob/main/docs/kcjones91.box.folder_info_module.rst)|Get details and contents of a Box folder
+[kcjones91.box.shared_link](https://github.com/kcjones91/ansible-collection-box/blob/main/docs/kcjones91.box.shared_link_module.rst)|Create, update or remove the shared link of a Box file or folder
 
 <!--end collection content-->
 

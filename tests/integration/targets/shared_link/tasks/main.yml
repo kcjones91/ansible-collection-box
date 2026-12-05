@@ -1,0 +1,300 @@
+---
+- name: Test kcjones91.box.shared_link
+  module_defaults:
+    group/kcjones91.box.box:
+      developer_token: "{{ box_developer_token | default(omit) }}"
+      client_id: "{{ box_client_id | default(omit) }}"
+      client_secret: "{{ box_client_secret | default(omit) }}"
+      enterprise_id: "{{ box_enterprise_id | default(omit) }}"
+  block:
+    - name: Pick a unique folder name for this run
+      ansible.builtin.set_fact:
+        test_folder: "ansible-test-link-{{ 999999999 | random }}"
+
+    - name: Create a local scratch directory
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: box
+      register: scratch
+
+    - name: Write a local file
+      ansible.builtin.copy:
+        content: "shared_link test\n"
+        dest: "{{ scratch.path }}/statement.txt"
+        mode: "0644"
+
+    - name: Upload the file into a new test folder
+      kcjones91.box.file:
+        src: "{{ scratch.path }}/statement.txt"
+        path: "/{{ test_folder }}/Partner/statement.txt"
+        parents: true
+      register: uploaded
+
+    # ---- create ---------------------------------------------------------
+    - name: Create a file link (check mode)
+      kcjones91.box.shared_link:
+        item_type: file
+        item_id: "{{ uploaded.file.id }}"
+        access: open
+        can_download: false
+      check_mode: true
+      register: create_check
+
+    - name: Confirm check mode created nothing
+      kcjones91.box.shared_link:
+        item_type: file
+        item_id: "{{ uploaded.file.id }}"
+        state: absent
+      check_mode: true
+      register: after_check
+
+    - name: Create a file link
+      kcjones91.box.shared_link:
+        item_type: file
+        item_id: "{{ uploaded.file.id }}"
+        access: open
+        can_download: false
+      register: created
+
+    - name: Create it again, looking the file up by path in different case
+      kcjones91.box.shared_link:
+        item_type: file
+        path: "/{{ test_folder }}/partner/STATEMENT.TXT"
+        access: open
+        can_download: false
+      register: created_again
+
+    - name: Assert creation is idempotent and check mode is honored
+      ansible.builtin.assert:
+        that:
+          - create_check is changed
+          - create_check.shared_link.url is none
+          - after_check is not changed
+          - created is changed
+          - created.shared_link.url is match('https://')
+          - created.shared_link.access == "open"
+          - created.shared_link.permissions.can_download == false
+          - created.item.id == uploaded.file.id
+          - created_again is not changed
+          - created_again.shared_link.url == created.shared_link.url
+
+    # ---- update ---------------------------------------------------------
+    - name: Allow downloads (check mode)
+      kcjones91.box.shared_link:
+        item_type: file
+        item_id: "{{ uploaded.file.id }}"
+        can_download: true
+      check_mode: true
+      register: update_check
+
+    - name: Allow downloads, without restating the access level
+      kcjones91.box.shared_link:
+        item_type: file
+        item_id: "{{ uploaded.file.id }}"
+        can_download: true
+      register: updated
+
+    - name: Allow downloads again
+      kcjones91.box.shared_link:
+        item_type: file
+        item_id: "{{ uploaded.file.id }}"
+        can_download: true
+      register: updated_again
+
+    - name: Restrict the link to collaborators
+      kcjones91.box.shared_link:
+        item_type: file
+        item_id: "{{ uploaded.file.id }}"
+        access: collaborators
+      register: restricted
+
+    - name: Assert updates are idempotent and keep what was not mentioned
+      ansible.builtin.assert:
+        that:
+          - update_check is changed
+          - update_check.shared_link.permissions.can_download == true
+          - updated is changed
+          - updated.shared_link.permissions.can_download == true
+          # access was not given, so it must still be open, and the URL must not change
+          - updated.shared_link.access == "open"
+          - updated.shared_link.url == created.shared_link.url
+          - updated_again is not changed
+          - restricted is changed
+          - restricted.shared_link.access == "collaborators"
+          - restricted.shared_link.url == created.shared_link.url
+
+    # ---- folders --------------------------------------------------------
+    - name: Create a folder link by path
+      kcjones91.box.shared_link:
+        item_type: folder
+        path: "/{{ test_folder }}/Partner"
+        access: collaborators
+      register: folder_link
+
+    - name: Create it again
+      kcjones91.box.shared_link:
+        item_type: folder
+        path: "/{{ test_folder }}/Partner"
+        access: collaborators
+      register: folder_link_again
+
+    - name: Assert folder links work
+      ansible.builtin.assert:
+        that:
+          - folder_link is changed
+          - folder_link.item.type == "folder"
+          - folder_link.shared_link.url is match('https://')
+          - folder_link_again is not changed
+
+    # ---- paid features: password, expiry, vanity name -------------------
+    # Box only allows these on paid plans. Probe once and skip the rest if it is refused.
+    - name: Pick an expiry date safely in the future
+      ansible.builtin.set_fact:
+        expiry_date: "{{ ('%Y' | strftime | int) + 1 }}-06-30"
+
+    - name: Probe for paid shared link features
+      kcjones91.box.shared_link:
+        item_type: file
+        item_id: "{{ uploaded.file.id }}"
+        access: open
+        expires_at: "{{ expiry_date }}"
+      register: paid_probe
+      ignore_errors: true
+
+    - name: Note when paid features are skipped
+      ansible.builtin.debug:
+        msg: "Skipping password and expiry checks: {{ paid_probe.msg }}"
+      when: paid_probe is failed
+
+    - name: Test password, expiry and vanity name
+      when: paid_probe is succeeded
+      block:
+        - name: Set the same expiry, written as a UTC timestamp
+          kcjones91.box.shared_link:
+            item_type: file
+            item_id: "{{ uploaded.file.id }}"
+            expires_at: "{{ expiry_date }}T00:00:00Z"
+          register: expiry_again
+
+        - name: Add a password
+          kcjones91.box.shared_link:
+            item_type: file
+            item_id: "{{ uploaded.file.id }}"
+            password: "Ansible-test-{{ 999999 | random }}!"
+          register: with_password
+
+        - name: Run with a different password; on_create leaves it alone
+          kcjones91.box.shared_link:
+            item_type: file
+            item_id: "{{ uploaded.file.id }}"
+            password: "Another-test-{{ 999999 | random }}!"
+          register: password_again
+
+        - name: Change the password with update_password=always
+          kcjones91.box.shared_link:
+            item_type: file
+            item_id: "{{ uploaded.file.id }}"
+            password: "Changed-test-{{ 999999 | random }}!"
+            update_password: always
+          register: password_changed
+
+        - name: Change permissions; password and expiry must survive
+          kcjones91.box.shared_link:
+            item_type: file
+            item_id: "{{ uploaded.file.id }}"
+            can_download: false
+          register: after_permission_change
+
+        - name: Assert password and expiry behave
+          ansible.builtin.assert:
+            that:
+              - paid_probe is changed
+              - paid_probe.shared_link.expires_at is not none
+              - expiry_again is not changed
+              - with_password is changed
+              - with_password.shared_link.is_password_enabled
+              - password_again is not changed
+              - password_changed is changed
+              - after_permission_change.shared_link.is_password_enabled
+              - after_permission_change.shared_link.expires_at == paid_probe.shared_link.expires_at
+
+    # ---- remove ---------------------------------------------------------
+    - name: Remove the file link (check mode)
+      kcjones91.box.shared_link:
+        item_type: file
+        item_id: "{{ uploaded.file.id }}"
+        state: absent
+      check_mode: true
+      register: remove_check
+
+    - name: Remove the file link
+      kcjones91.box.shared_link:
+        item_type: file
+        item_id: "{{ uploaded.file.id }}"
+        state: absent
+      register: removed
+
+    - name: Remove it again
+      kcjones91.box.shared_link:
+        item_type: file
+        item_id: "{{ uploaded.file.id }}"
+        state: absent
+      register: removed_again
+
+    - name: Assert removal is idempotent and check mode is honored
+      ansible.builtin.assert:
+        that:
+          - remove_check is changed
+          - removed is changed
+          - removed.shared_link == {}
+          - removed_again is not changed
+
+    # ---- errors ---------------------------------------------------------
+    - name: Look up a file that does not exist
+      kcjones91.box.shared_link:
+        item_type: file
+        path: "/{{ test_folder }}/Partner/missing.txt"
+      register: missing
+      ignore_errors: true
+
+    - name: Ask for can_edit on a folder
+      kcjones91.box.shared_link:
+        item_type: folder
+        path: "/{{ test_folder }}/Partner"
+        can_edit: true
+      register: folder_edit
+      ignore_errors: true
+
+    - name: Pass an expiry that is not a date
+      kcjones91.box.shared_link:
+        item_type: file
+        item_id: "{{ uploaded.file.id }}"
+        expires_at: next tuesday
+      register: bad_expiry
+      ignore_errors: true
+
+    - name: Assert errors are clear
+      ansible.builtin.assert:
+        that:
+          - missing is failed
+          - "'does not exist' in missing.msg"
+          - folder_edit is failed
+          - "'can_edit is only valid for files' in folder_edit.msg"
+          - bad_expiry is failed
+          - "'ISO 8601' in bad_expiry.msg"
+
+  always:
+    - name: Clean up the Box folder
+      kcjones91.box.folder:
+        name: "{{ test_folder }}"
+        state: absent
+        recursive: true
+      when: test_folder is defined
+      register: cleanup
+      ignore_errors: true # best effort: never mask the real test failure
+
+    - name: Clean up the local scratch directory
+      ansible.builtin.file:
+        path: "{{ scratch.path }}"
+        state: absent
+      when: scratch.path is defined
